@@ -25,6 +25,7 @@ import {
   X,
   Barcode,
   Calculator,
+  ShieldAlert,
 } from 'lucide-react';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
@@ -62,6 +63,7 @@ const navigation: NavGroup[] = [
     title: 'Inventory',
     items: [
       { label: 'Inventory', path: '/inventory', icon: <Warehouse className="h-5 w-5" /> },
+      { label: 'Damaged Products', path: '/inventory/damaged', icon: <ShieldAlert className="h-5 w-5" /> },
       { label: 'Suppliers', path: '/suppliers', icon: <Truck className="h-5 w-5" /> },
       { label: 'Purchases', path: '/purchases', icon: <ShoppingBag className="h-5 w-5" />, adminOnly: true },
     ],
@@ -120,7 +122,7 @@ export function Sidebar() {
         className={clsx(
           'relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
           isActive
-            ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400'
+            ? 'bg-gradient-to-r from-primary-500 to-primary-600 text-white shadow-sm shadow-primary-600/30 dark:from-primary-600 dark:to-primary-700'
             : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100',
           isCollapsed && 'justify-center px-2'
         )}
@@ -146,15 +148,15 @@ export function Sidebar() {
       )}>
         {!sidebarCollapsed && (
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white font-bold text-sm">
-              POS
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-primary-400 to-primary-600 text-white font-bold text-sm shadow-sm shadow-primary-600/30">
+              QB
             </div>
-            <span className="text-lg font-bold text-gray-900 dark:text-white">POS System</span>
+            <span className="text-lg font-bold text-gray-900 dark:text-white">QuickBill</span>
           </div>
         )}
         {sidebarCollapsed && (
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white font-bold text-sm">
-            POS
+            QB
           </div>
         )}
         <button
@@ -184,9 +186,8 @@ export function Sidebar() {
             <div className="space-y-0.5">
               {navigation
                 .flatMap((group) => group.items)
-                .filter((item) => ['/pos', '/products', '/barcodes', '/inventory'].includes(item.path))
+                .filter((item) => ['/pos', '/products', '/barcodes', '/inventory', '/inventory/damaged', '/returns'].includes(item.path))
                 .map((item) => renderNavItem(item))}
-                {renderNavItem({ label: 'Control Panel', path: '/control-panel', icon: <BarChart3 className="h-5 w-5" /> })}
             </div>
           </div>
         ) : (
@@ -226,7 +227,7 @@ export function Sidebar() {
         {/* User Info */}
         {!sidebarCollapsed && user && (
           <div className="mt-2 flex items-center gap-3 rounded-lg px-3 py-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 text-primary-600 text-sm font-medium dark:bg-primary-900/30 dark:text-primary-400">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary-400 to-primary-600 text-white text-sm font-medium shadow-sm shadow-primary-600/30 dark:from-primary-500 dark:to-primary-700">
               {(user.firstName || '').charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">

@@ -7,6 +7,9 @@ import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { formatCurrency } from '../lib/format';
 import { queryKeys } from '../lib/queryKeys';
+import { useAuthStore } from '../stores/authStore';
+import { LABEL_SIZES, parseBarcodeLabelSettings, printBarcodeLabelsBrowser } from '../lib/barcodeLabels';
+import { isEscPosConnected, printBarcodeLabelsEscPos } from '../components/receipt/escpos';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
@@ -24,6 +27,14 @@ function generateBarcodeValue(): string {
   const rand = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
   return prefix + ts + rand;
 }
+
+// Maps the legacy product-modal size names to the shared LABEL_SIZES keys so
+// the Barcode Generator and the Add Product form print identically.
+const PRODUCT_LABEL_SIZE_KEYS: Record<string, string> = {
+  small: 'thermal-40x25',
+  medium: 'thermal-50x30',
+  large: 'brother-62x38',
+};
 
 function BarcodeSVG({ value, productName, price, sku }: { value: string; productName?: string; price?: number; sku?: string }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -44,8 +55,8 @@ function BarcodeSVG({ value, productName, price, sku }: { value: string; product
   return (
     <div className="flex flex-col items-center rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-600 dark:bg-gray-800">
       {productName && <div className="mb-1 text-sm font-bold text-gray-900 dark:text-white">{productName}</div>}
-      <svg ref={svgRef} />
-      {price !== undefined && price > 0 && <div className="mt-1 text-lg font-bold text-primary-600">Rs. ${price.toFixed(2)}</div>}
+      <svg ref={svgRef} className="h-auto max-w-full" />
+      {price !== undefined && price > 0 && <div className="mt-1 text-lg font-bold text-primary-600">Rs. {price.toFixed(2)}</div>}
       {sku && <div className="text-xs text-gray-400">{sku}</div>}
     </div>
   );
@@ -54,6 +65,8 @@ function BarcodeSVG({ value, productName, price, sku }: { value: string; product
 export default function ProductsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const isCashier = user?.role === 'CASHIER';
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -89,6 +102,15 @@ export default function ProductsPage() {
     },
   });
 
+  const { data: settings } = useQuery({
+    queryKey: queryKeys.settings.all,
+    queryFn: async () => {
+      const res = await api.get('/settings');
+      return res.data.data as Record<string, string>;
+    },
+  });
+  const barcodeSettings = parseBarcodeLabelSettings(settings);
+
   const createMutation = useMutation({
     mutationFn: async (data: ProductFormData) => {
       const res = await api.post('/products', data);
@@ -96,6 +118,7 @@ export default function ProductsPage() {
     },
     onSuccess: (newProduct) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
       toast.success('Product created successfully');
       setShowModal(false);
       resetForm();
@@ -112,6 +135,7 @@ export default function ProductsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
       toast.success('Product updated successfully');
       setShowModal(false);
       resetForm();
@@ -123,6 +147,7 @@ export default function ProductsPage() {
     mutationFn: async (id: string) => { await api.delete(`/products/${id}`); },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.products.all });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
       toast.success('Product deleted');
       setDeletingProduct(null);
     },
@@ -178,101 +203,79 @@ export default function ProductsPage() {
 
   const handlePrintLabel = (product: Product, qty?: number, size?: string) => {
     const printQty = qty || barcodeQty;
-    const printSize = size || labelSize;
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
-    if (!printWindow) return;
+    const sizeKey = PRODUCT_LABEL_SIZE_KEYS[size || labelSize] || 'thermal-50x30';
+    const labelSizeDef = LABEL_SIZES[sizeKey];
 
-    const sizes: Record<string, { w: string; h: string; padding: string; nameFont: string; priceFont: string; barcodeH: number; barcodeWidth: number }> = {
-      small:  { w: '38mm', h: '25mm', padding: '2mm', nameFont: '8px',  priceFont: '10px', barcodeH: 30, barcodeWidth: 1.2 },
-      medium: { w: '55mm', h: '35mm', padding: '3mm', nameFont: '10px', priceFont: '13px', barcodeH: 40, barcodeWidth: 1.5 },
-      large:  { w: '100mm', h: '50mm', padding: '4mm', nameFont: '13px', priceFont: '18px', barcodeH: 55, barcodeWidth: 2 },
-    };
-    const s = sizes[printSize] || sizes.medium;
+    const printItems = [
+      {
+        productName: product.name || '',
+        sku: product.sku || '',
+        barcode: product.barcode || '000000000',
+        price: product.sellingPrice > 0 ? `Rs. ${product.sellingPrice.toFixed(2)}` : undefined,
+        quantity: printQty,
+      },
+    ];
 
-    let labelsHtml = '';
-      for (let i = 0; i < printQty; i++) {
-      const canvas = document.createElement('canvas');
-      try {
-        JsBarcode(canvas, product.barcode || '000000000', { format: 'CODE128', width: s.barcodeWidth, height: s.barcodeH, fontSize: 11, displayValue: true, margin: 3 });
-      } catch { continue; }
-      const img = canvas.toDataURL('image/png');
-      labelsHtml += `
-        <div class="label">
-          <div class="pname">${product.name}</div>
-          <img src="${img}" />
-          <div class="pprice">Rs. ${product.sellingPrice.toFixed(2)}</div>
-          <div class="psku">${product.sku}</div>
-        </div>`;
+    // Native ESC/POS path: the printer renders CODE128 bars itself (no image
+    // generation). Falls back to the browser (vector SVG labels) if the USB
+    // printer is not connected.
+    if (barcodeSettings.printerMode === 'escpos' && isEscPosConnected('barcode')) {
+      printBarcodeLabelsEscPos(
+        printItems.map((item) => ({ ...item, widthMm: labelSizeDef.width, heightMm: labelSizeDef.height }))
+      ).then((ok) => {
+        if (ok) {
+          toast.success(`${printQty} label${printQty !== 1 ? 's' : ''} sent to printer`);
+          return;
+        }
+        toast.error('Printer unavailable, using browser print');
+        const opened = printBarcodeLabelsBrowser(printItems, labelSizeDef);
+        if (!opened) toast.error('Could not open print dialog');
+      });
+    } else {
+      // Browser path: print the vector SVG labels through a hidden iframe (the
+      // same reliable path used by the Barcode Generator), which opens Chrome's
+      // print dialog. No popup windows.
+      const opened = printBarcodeLabelsBrowser(printItems, labelSizeDef);
+      if (!opened) toast.error('Could not open print dialog');
+      else toast.success(`${printQty} label${printQty !== 1 ? 's' : ''} sent to print queue`);
     }
-
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>Barcode Labels - ${product.name}</title>
-      <style>
-        *{margin:0;padding:0;box-sizing:border-box}
-        body{font-family:Arial,sans-serif;padding:10mm}
-        .label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #ccc;padding:${s.padding};margin:2mm;width:${s.w};height:${s.h};page-break-inside:avoid}
-        .pname{font-size:${s.nameFont};font-weight:bold;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:1mm}
-        .pprice{font-size:${s.priceFont};font-weight:bold;margin-top:1mm}
-        .psku{font-size:8px;color:#888;margin-top:0.5mm}
-        .toolbar{padding:10px;border-bottom:1px solid #eee;margin-bottom:10px}
-        .toolbar button{padding:8px 16px;margin-right:8px;cursor:pointer;border:none;border-radius:4px;font-size:14px;color:white}
-        .btn-print{background:#3b82f6}.btn-close{background:#6b7280}
-        @media print{.toolbar{display:none!important}.label{border:none!important}@page{size:A4;margin:10mm}}
-      </style></head><body>
-      <div class="toolbar"><strong>${product.name}</strong> - ${printQty} label(s) (${printSize})
-        <button class="btn-print" onclick="window.print()">Print</button>
-        <button class="btn-close" onclick="window.close()">Close</button></div>
-      <div>${labelsHtml}</div></body></html>`);
-    printWindow.document.close();
   };
 
   const handleBulkPrint = () => {
     const selected = data?.data || [];
     if (selected.length === 0) { toast.error('No products'); return; }
 
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
-    if (!printWindow) return;
+    const sizeKey = PRODUCT_LABEL_SIZE_KEYS[labelSize] || 'thermal-50x30';
+    const labelSizeDef = LABEL_SIZES[sizeKey];
 
-    const sizes: Record<string, { w: string; h: string; padding: string; nameFont: string; priceFont: string; barcodeH: number; barcodeWidth: number }> = {
-      small:  { w: '38mm', h: '25mm', padding: '2mm', nameFont: '8px',  priceFont: '10px', barcodeH: 30, barcodeWidth: 1.2 },
-      medium: { w: '55mm', h: '35mm', padding: '3mm', nameFont: '10px', priceFont: '13px', barcodeH: 40, barcodeWidth: 1.5 },
-      large:  { w: '100mm', h: '50mm', padding: '4mm', nameFont: '13px', priceFont: '18px', barcodeH: 55, barcodeWidth: 2 },
-    };
-    const s = sizes[labelSize] || sizes.medium;
+    const printItems = selected.map((product: Product) => ({
+      productName: product.name || '',
+      sku: product.sku || '',
+      barcode: product.barcode || '000000000',
+      price: product.sellingPrice > 0 ? `Rs. ${product.sellingPrice.toFixed(2)}` : undefined,
+      quantity: 1,
+    }));
 
-    let labelsHtml = '';
-      for (const product of selected) {
-      const canvas = document.createElement('canvas');
-      try {
-        JsBarcode(canvas, product.barcode || '000000000', { format: 'CODE128', width: s.barcodeWidth, height: s.barcodeH, fontSize: 11, displayValue: true, margin: 3 });
-      } catch { continue; }
-      const img = canvas.toDataURL('image/png');
-      labelsHtml += `
-        <div class="label">
-          <div class="pname">${product.name}</div>
-          <img src="${img}" />
-          <div class="pprice">Rs. ${product.sellingPrice.toFixed(2)}</div>
-          <div class="psku">${product.sku}</div>
-        </div>`;
+    // Native ESC/POS path: the printer renders CODE128 bars itself (no image
+    // generation). Falls back to the browser (vector SVG labels) if the USB
+    // printer is not connected.
+    if (barcodeSettings.printerMode === 'escpos' && isEscPosConnected('barcode')) {
+      printBarcodeLabelsEscPos(
+        printItems.map((item) => ({ ...item, widthMm: labelSizeDef.width, heightMm: labelSizeDef.height }))
+      ).then((ok) => {
+        if (ok) {
+          toast.success(`${selected.length} label${selected.length !== 1 ? 's' : ''} sent to printer`);
+          return;
+        }
+        toast.error('Printer unavailable, using browser print');
+        const opened = printBarcodeLabelsBrowser(printItems, labelSizeDef);
+        if (!opened) toast.error('Could not open print dialog');
+      });
+    } else {
+      const opened = printBarcodeLabelsBrowser(printItems, labelSizeDef);
+      if (!opened) toast.error('Could not open print dialog');
+      else toast.success(`${selected.length} label${selected.length !== 1 ? 's' : ''} sent to print queue`);
     }
-
-    printWindow.document.write(`<!DOCTYPE html><html><head><title>All Barcode Labels</title>
-      <style>
-        *{margin:0;padding:0;box-sizing:border-box}
-        body{font-family:Arial,sans-serif;padding:10mm}
-        .label{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #ccc;padding:${s.padding};margin:2mm;width:${s.w};height:${s.h};page-break-inside:avoid}
-        .pname{font-size:${s.nameFont};font-weight:bold;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:1mm}
-        .pprice{font-size:${s.priceFont};font-weight:bold;margin-top:1mm}
-        .psku{font-size:8px;color:#888;margin-top:0.5mm}
-        .toolbar{padding:10px;border-bottom:1px solid #eee;margin-bottom:10px}
-        .toolbar button{padding:8px 16px;margin-right:8px;cursor:pointer;border:none;border-radius:4px;font-size:14px;color:white}
-        .btn-print{background:#3b82f6}.btn-close{background:#6b7280}
-        @media print{.toolbar{display:none!important}.label{border:none!important}@page{size:A4;margin:10mm}}
-      </style></head><body>
-      <div class="toolbar"><strong>All Product Barcodes</strong> - ${selected.length} label(s) (${labelSize})
-        <button class="btn-print" onclick="window.print()">Print</button>
-        <button class="btn-close" onclick="window.close()">Close</button></div>
-      <div>${labelsHtml}</div></body></html>`);
-    printWindow.document.close();
   };
 
 
@@ -288,7 +291,10 @@ export default function ProductsPage() {
       ),
     },
     { key: 'category', header: 'Category', render: (item: Product) => item.category?.name || '-' },
-    { key: 'costPrice', header: 'Cost', sortable: true, render: (item: Product) => formatCurrency(item.costPrice) },
+    ...(isCashier
+      ? []
+      : [{ key: 'costPrice', header: 'Cost', sortable: true, render: (item: Product) => formatCurrency(item.costPrice) }]
+    ),
     { key: 'sellingPrice', header: 'Price', sortable: true, render: (item: Product) => formatCurrency(item.sellingPrice) },
     {
       key: 'stock', header: 'Stock',
@@ -312,7 +318,7 @@ export default function ProductsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between px-4">
         <div>
           <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Products</h2>
           <p className="text-sm text-gray-500 dark:text-gray-400">Manage your product catalog & barcodes</p>
@@ -331,16 +337,6 @@ export default function ProductsPage() {
         <div className="border-b border-gray-200 p-4 dark:border-gray-700">
           <div className="flex gap-3">
             <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                placeholder="Search by name, SKU, or barcode..."
-                className="w-full rounded-lg border border-gray-300 bg-gray-50 py-2.5 pl-10 pr-4 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-              />
-            </div>
-            <div className="relative w-64">
               <ScanBarcode className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary-500" />
               <input
                 ref={barcodeScanRef}
@@ -349,6 +345,16 @@ export default function ProductsPage() {
                 onChange={(e) => setBarcodeScan(e.target.value)}
                 onKeyDown={handleBarcodeScan}
                 placeholder="Scan barcode to edit..."
+                className="w-full rounded-lg border-2 border-primary-300 bg-primary-50 py-2.5 pl-10 pr-4 text-sm font-medium placeholder:text-primary-400 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-primary-700 dark:bg-primary-900/20 dark:text-white dark:placeholder:text-primary-500"
+              />
+            </div>
+            <div className="relative w-64">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search by name or SKU..."
                 className="w-full rounded-lg border border-gray-300 bg-gray-50 py-2.5 pl-10 pr-4 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
               />
             </div>
@@ -457,16 +463,26 @@ export default function ProductsPage() {
               options={(categories || []).map((c: { id: string; name: string }) => ({ value: c.id, label: c.name }))} placeholder="Select category" required />
           </div>
           <Textarea label="Description" value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} rows={2} />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Input label="Cost Price *" type="number" step="0.01" min="0" value={formData.costPrice} onChange={(e) => setFormData({ ...formData, costPrice: parseFloat(e.target.value) || 0 })} required />
-            <Input label="Selling Price *" type="number" step="0.01" min="0" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: parseFloat(e.target.value) || 0 })} required />
-            <Input label="Discount (%)" type="number" step="0.01" min="0" max="100" value={formData.discountRate} onChange={(e) => setFormData({ ...formData, discountRate: parseFloat(e.target.value) || 0 })} />
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Input label="Stock Quantity *" type="number" min="0" value={formData.stockQuantity} onChange={(e) => setFormData({ ...formData, stockQuantity: parseInt(e.target.value) || 0 })} required />
-            <Input label="Min Stock Level *" type="number" min="0" value={formData.minStockLevel} onChange={(e) => setFormData({ ...formData, minStockLevel: parseInt(e.target.value) || 0 })} required />
-            <Input label="Unit" value={formData.unit} onChange={(e) => setFormData({ ...formData, unit: e.target.value })} placeholder="piece" />
-          </div>
+          {isCashier && editingProduct ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input label="Selling Price *" type="number" step="0.01" min="0" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: parseFloat(e.target.value) || 0 })} required />
+              <Input label="Discount (%)" type="number" step="0.01" min="0" max="100" value={formData.discountRate} onChange={(e) => setFormData({ ...formData, discountRate: parseFloat(e.target.value) || 0 })} />
+              <Input label="Stock Quantity *" type="number" min="0" value={formData.stockQuantity} onChange={(e) => setFormData({ ...formData, stockQuantity: parseInt(e.target.value) || 0 })} required />
+              <Input label="Min Stock Level *" type="number" min="0" value={formData.minStockLevel} onChange={(e) => setFormData({ ...formData, minStockLevel: parseInt(e.target.value) || 0 })} required />
+              <div className="sm:col-span-2">
+                <Input label="Unit" value={formData.unit} onChange={(e) => setFormData({ ...formData, unit: e.target.value })} placeholder="piece" />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Input label="Cost Price *" type="number" step="0.01" min="0" value={formData.costPrice} onChange={(e) => setFormData({ ...formData, costPrice: parseFloat(e.target.value) || 0 })} required />
+              <Input label="Selling Price *" type="number" step="0.01" min="0" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: parseFloat(e.target.value) || 0 })} required />
+              <Input label="Discount (%)" type="number" step="0.01" min="0" max="100" value={formData.discountRate} onChange={(e) => setFormData({ ...formData, discountRate: parseFloat(e.target.value) || 0 })} />
+              <Input label="Stock Quantity *" type="number" min="0" value={formData.stockQuantity} onChange={(e) => setFormData({ ...formData, stockQuantity: parseInt(e.target.value) || 0 })} required />
+              <Input label="Min Stock Level *" type="number" min="0" value={formData.minStockLevel} onChange={(e) => setFormData({ ...formData, minStockLevel: parseInt(e.target.value) || 0 })} required />
+              <Input label="Unit" value={formData.unit} onChange={(e) => setFormData({ ...formData, unit: e.target.value })} placeholder="piece" />
+            </div>
+          )}
 
           {/* Live Barcode Preview + Print */}
           {formData.barcode && formData.name && (
@@ -497,6 +513,7 @@ export default function ProductsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  className="whitespace-nowrap"
                   icon={<Printer className="h-4 w-4" />}
                   onClick={() => {
                     const product: Product = {
@@ -551,7 +568,7 @@ export default function ProductsPage() {
             </div>
 
             <div className="flex gap-2">
-              <Button onClick={() => handlePrintLabel(barcodeProduct, barcodeQty, labelSize)} className="flex-1" icon={<Printer className="h-4 w-4" />}>
+              <Button onClick={() => handlePrintLabel(barcodeProduct, barcodeQty, labelSize)} className="flex-1 whitespace-nowrap" icon={<Printer className="h-4 w-4" />}>
                 Print {barcodeQty} Label{barcodeQty > 1 ? 's' : ''}
               </Button>
               <Button variant="outline" onClick={() => { navigator.clipboard.writeText(barcodeProduct.barcode || ''); toast.success('Barcode copied!'); }} icon={<Copy className="h-4 w-4" />}>

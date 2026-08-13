@@ -1,5 +1,6 @@
 node_modules/
 dist/
+QuickBill-Production/
 .env
 *.log
 uploads/*

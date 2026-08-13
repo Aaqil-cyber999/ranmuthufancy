@@ -39,7 +39,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: users, pagination: getPaginationMeta(total, page, limit) });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch users', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch users' });
   }
 });
 
@@ -83,7 +83,7 @@ router.post(
       res.status(201).json({ message: 'User created', data: user });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create user', error: error.message });
+      res.status(500).json({ message: 'Failed to create user' });
     }
   }
 );
@@ -134,7 +134,7 @@ router.put(
       res.json({ message: 'User updated', data: updated });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to update user', error: error.message });
+      res.status(500).json({ message: 'Failed to update user' });
     }
   }
 );
@@ -156,7 +156,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'User deactivated' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to deactivate user', error: error.message });
+    res.status(500).json({ message: 'Failed to deactivate user' });
   }
 });
 
@@ -179,7 +179,7 @@ router.get('/:id/logs', async (req: AuthRequest, res: Response) => {
     res.json({ data: logs, pagination: getPaginationMeta(total, page, limit) });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch activity logs', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch activity logs' });
   }
 });
 

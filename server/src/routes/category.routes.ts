@@ -8,6 +8,11 @@ import { createError } from '../middleware/errorHandler';
 
 const router = Router();
 router.use(authenticate);
+// Read-only for CASHIER; all mutations require a privileged role.
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'OPTIONS') return authorize('ADMIN', 'STORE_MANAGER')(req, res, next);
+  return next();
+});
 
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
@@ -22,7 +27,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: categories });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch categories', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch categories' });
   }
 });
 
@@ -37,7 +42,7 @@ router.get('/all', async (req: AuthRequest, res: Response) => {
     });
     res.json({ data: categories });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch categories', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch categories' });
   }
 });
 
@@ -56,7 +61,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: category });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch category', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch category' });
   }
 });
 
@@ -83,7 +88,7 @@ router.post(
       res.status(201).json({ message: 'Category created successfully', data: category });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create category', error: error.message });
+      res.status(500).json({ message: 'Failed to create category' });
     }
   }
 );
@@ -116,7 +121,7 @@ router.put(
       res.json({ message: 'Category updated successfully', data: updated });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to update category', error: error.message });
+      res.status(500).json({ message: 'Failed to update category' });
     }
   }
 );
@@ -140,7 +145,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Category deleted successfully' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to delete category', error: error.message });
+    res.status(500).json({ message: 'Failed to delete category' });
   }
 });
 

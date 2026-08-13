@@ -1,14 +1,21 @@
 import { Router, Response } from 'express';
+import { body } from 'express-validator';
 import prisma from '../config/database';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { validate } from '../middleware/validate';
+import { createError } from '../middleware/errorHandler';
 
 const router = Router();
 router.use(authenticate);
 
+// Cashiers only see and manage their own held bills; privileged roles see all.
+const ownedWhere = (req: AuthRequest) =>
+  req.user!.role === 'CASHIER' ? { status: 'HELD' as const, userId: req.user!.id } : { status: 'HELD' as const };
+
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const heldBills = await prisma.heldBill.findMany({
-      where: { status: 'HELD' },
+      where: ownedWhere(req),
       include: {
         items: true,
         customer: { select: { id: true, name: true } },
@@ -19,7 +26,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: heldBills });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch held bills', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch held bills' });
   }
 });
 
@@ -41,11 +48,20 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: heldBill });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch held bill', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch held bill' });
   }
 });
 
-router.post('/', async (req: AuthRequest, res: Response) => {
+router.post(
+  '/',
+  [
+    body('items').isArray({ min: 1 }).withMessage('Cannot hold an empty bill'),
+    body('items.*.productId').notEmpty().withMessage('Product ID is required'),
+    body('items.*.quantity').isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
+    body('items.*.price').isFloat({ min: 0 }).withMessage('Price must be a non-negative number'),
+  ],
+  validate,
+  async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.id;
     const { customerId, items, notes } = req.body;
@@ -71,6 +87,13 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 
     let subtotal = 0;
 
+    const productIds: string[] = [...new Set<string>(items.map((item: any) => item.productId))];
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, name: true, sku: true },
+    });
+    const productMap = new Map(products.map((p) => [p.id, p]));
+
     for (const item of items) {
       const lineTotal = item.price * item.quantity;
       subtotal += lineTotal;
@@ -89,14 +112,17 @@ router.post('/', async (req: AuthRequest, res: Response) => {
         totalAmount,
         status: 'HELD',
         items: {
-          create: items.map((item: any) => ({
-            productId: item.productId,
-            name: item.name,
-            sku: item.sku,
-            quantity: item.quantity,
-            unitPrice: item.price,
-            totalAmount: item.price * item.quantity,
-          })),
+          create: items.map((item: any) => {
+            const product = productMap.get(item.productId);
+            return {
+              productId: item.productId,
+              name: item.name ?? product?.name ?? '',
+              sku: item.sku ?? product?.sku ?? '',
+              quantity: item.quantity,
+              unitPrice: item.price,
+              totalAmount: item.price * item.quantity,
+            };
+          }),
         },
       },
       include: {
@@ -108,7 +134,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
 
     res.status(201).json({ data: heldBill, message: 'Bill held successfully' });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to hold bill', error: error.message });
+    res.status(500).json({ message: 'Failed to hold bill' });
   }
 });
 
@@ -119,6 +145,11 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     const heldBill = await prisma.heldBill.findUnique({ where: { id } });
     if (!heldBill) {
       return res.status(404).json({ message: 'Held bill not found' });
+    }
+
+    // Cashiers can only cancel their own bills.
+    if (req.user!.role === 'CASHIER' && heldBill.userId !== req.user!.id) {
+      throw createError(403, 'You can only cancel your own held bills');
     }
 
     if (heldBill.status !== 'HELD') {
@@ -132,7 +163,8 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
 
     res.json({ message: 'Held bill cancelled' });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to cancel held bill', error: error.message });
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to cancel held bill' });
   }
 });
 

@@ -6,6 +6,8 @@ import { createError } from '../middleware/errorHandler';
 
 const router = Router();
 router.use(authenticate);
+// Reports expose financial data — restricted to privileged roles (matches frontend gating).
+router.use(authorize('ADMIN', 'STORE_MANAGER'));
 
 router.get('/dashboard', async (req: AuthRequest, res: Response) => {
   try {
@@ -30,12 +32,12 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
     ] = await Promise.all([
       prisma.$queryRaw`
         SELECT COALESCE(COUNT(*), 0)::int as "count", COALESCE(SUM("totalAmount"), 0) as "revenue",
-               COALESCE(SUM("discountAmount"), 0) as "discount"
+               COALESCE(SUM("subtotal"), 0) as "gross", COALESCE(SUM("discountAmount"), 0) as "discount"
         FROM "Sale" WHERE "createdAt" >= ${today} AND "createdAt" < ${tomorrow} AND "status" = 'COMPLETED'
       `,
       prisma.$queryRaw`
         SELECT COALESCE(COUNT(*), 0)::int as "count", COALESCE(SUM("totalAmount"), 0) as "revenue",
-               COALESCE(SUM("discountAmount"), 0) as "discount"
+               COALESCE(SUM("subtotal"), 0) as "gross", COALESCE(SUM("discountAmount"), 0) as "discount"
         FROM "Sale" WHERE "createdAt" >= ${monthStart} AND "createdAt" <= ${monthEnd} AND "status" = 'COMPLETED'
       `,
       prisma.product.count({ where: { isActive: true, isArchived: false } }),
@@ -86,7 +88,7 @@ router.get('/dashboard', async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch dashboard data', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch dashboard data' });
   }
 });
 
@@ -136,21 +138,47 @@ router.get('/sales', async (req: AuthRequest, res: Response) => {
     const { period = '30days', startDate, endDate } = req.query;
     const { start, end, groupBy } = getPeriodRange(period as string, startDate as string, endDate as string);
 
-    const salesData = await prisma.$queryRawUnsafe(`
-      SELECT DATE_TRUNC('${groupBy}', "createdAt") as "period",
-             COUNT(*)::int as "count",
-             SUM("totalAmount") as "revenue",
-             SUM("discountAmount") as "discount",
-             SUM("paidAmount") as "collected"
-      FROM "Sale"
-      WHERE "createdAt" >= $1 AND "createdAt" <= $2 AND "status" = 'COMPLETED'
-      GROUP BY DATE_TRUNC('${groupBy}', "createdAt")
-      ORDER BY "period" ASC
-    `, start, end);
+    const [salesData, returnsData] = await Promise.all([
+      prisma.$queryRawUnsafe(`
+        SELECT DATE_TRUNC('${groupBy}', "createdAt") as "period",
+               COUNT(*)::int as "count",
+               SUM("subtotal") as "gross",
+               SUM("totalAmount") as "revenue",
+               SUM("discountAmount") as "discount",
+               SUM("paidAmount") as "collected"
+        FROM "Sale"
+        WHERE "createdAt" >= $1 AND "createdAt" <= $2 AND "status" = 'COMPLETED'
+        GROUP BY DATE_TRUNC('${groupBy}', "createdAt")
+        ORDER BY "period" ASC
+      `, start, end),
+      prisma.$queryRawUnsafe(`
+        SELECT DATE_TRUNC('${groupBy}', "createdAt") as "period",
+               COALESCE(SUM("totalAmount"), 0) as "returns"
+        FROM "Return"
+        WHERE "createdAt" >= $1 AND "createdAt" <= $2 AND "status" = 'COMPLETED'
+        GROUP BY DATE_TRUNC('${groupBy}', "createdAt")
+      `, start, end),
+    ]);
 
-    res.json({ data: salesData });
+    const returnsMap = new Map<string, number>();
+    for (const row of returnsData as any[]) {
+      returnsMap.set(new Date(row.period).toISOString(), parseFloat(row.returns || '0'));
+    }
+
+    const merged = (salesData as any[]).map((row) => {
+      const periodKey = new Date(row.period).toISOString();
+      const returns = returnsMap.get(periodKey) || 0;
+      const revenue = parseFloat(row.revenue || '0');
+      return {
+        ...row,
+        returns,
+        net: Math.max(0, Math.round((revenue - returns) * 100) / 100),
+      };
+    });
+
+    res.json({ data: merged });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch sales report', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch sales report' });
   }
 });
 
@@ -182,7 +210,7 @@ router.get('/profit', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: profitData });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch profit report', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch profit report' });
   }
 });
 
@@ -213,7 +241,7 @@ router.get('/inventory', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: { products: inventory, summary } });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch inventory report', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch inventory report' });
   }
 });
 
@@ -252,7 +280,7 @@ router.get('/cashflow', async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch cashflow report', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch cashflow report' });
   }
 });
 
@@ -275,7 +303,7 @@ router.get('/best-selling', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: products });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch best selling products', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch best selling products' });
   }
 });
 
@@ -301,7 +329,7 @@ router.get('/slow-moving', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: products });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch slow-moving products', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch slow-moving products' });
   }
 });
 
@@ -323,7 +351,7 @@ router.get('/sales-by-category', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: categoryData });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch sales by category', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch sales by category' });
   }
 });
 
@@ -332,9 +360,10 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
     const { period = '30days', startDate, endDate } = req.query;
     const { start, end } = getPeriodRange(period as string, startDate as string, endDate as string);
 
-    const [salesSummary, expenseTotal, costSummary] = await Promise.all([
+    const [salesSummary, expenseTotal, costSummary, returnTotal] = await Promise.all([
       prisma.$queryRawUnsafe(`
-        SELECT COALESCE(SUM("totalAmount"), 0) as "totalSales",
+        SELECT COALESCE(SUM("subtotal"), 0) as "grossSales",
+               COALESCE(SUM("totalAmount"), 0) as "totalSales",
                COALESCE(SUM("discountAmount"), 0) as "totalDiscount",
                COALESCE(SUM("paidAmount"), 0) as "totalCollected",
                COUNT(*)::int as "saleCount"
@@ -352,21 +381,33 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
         JOIN "Sale" s ON si."saleId" = s."id"
         WHERE s."createdAt" >= $1 AND s."createdAt" <= $2 AND s."status" = 'COMPLETED'
       `, start, end),
+      prisma.$queryRawUnsafe(`
+        SELECT COALESCE(SUM("totalAmount"), 0) as "returns"
+        FROM "Return"
+        WHERE "createdAt" >= $1 AND "createdAt" <= $2 AND "status" = 'COMPLETED'
+      `, start, end),
     ]);
 
     const sales = (salesSummary as any)[0];
     const expenses = (expenseTotal as any)[0];
     const costs = (costSummary as any)[0];
+    const returnsRow = (returnTotal as any)[0];
 
     const totalSales = parseFloat(sales.totalSales || '0');
     const totalCost = parseFloat(costs.totalCost || '0');
     const totalExpenses = parseFloat(expenses.expenses || '0');
-    const totalProfit = totalSales - totalCost - totalExpenses;
+    const totalReturns = parseFloat(returnsRow.returns || '0');
+    const netSales = Math.max(0, Math.round((totalSales - totalReturns) * 100) / 100);
+    const totalProfit = Math.round((totalSales - totalReturns - totalCost - totalExpenses) * 100) / 100;
     const profitMargin = totalSales > 0 ? (totalProfit / totalSales) * 100 : 0;
 
     res.json({
       data: {
+        grossSales: parseFloat(sales.grossSales || '0'),
         totalSales,
+        netSales,
+        totalReturns,
+        returns: totalReturns,
         totalCost,
         totalExpenses,
         totalProfit,
@@ -374,13 +415,12 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
         totalDiscount: parseFloat(sales.totalDiscount || '0'),
         totalCollected: parseFloat(sales.totalCollected || '0'),
         productSales: totalSales,
-        returns: 0,
         expenses: totalExpenses,
         saleCount: sales.saleCount,
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch summary', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch summary' });
   }
 });
 

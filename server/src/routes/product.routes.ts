@@ -7,6 +7,7 @@ import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, buildSearchWhere, PaginationQuery } from '../utils/pagination';
 import { generateBarcodeString, generateBarcodeBuffer } from '../utils/barcode';
+import { txn } from '../utils/txn';
 
 const router = Router();
 router.use(authenticate);
@@ -54,7 +55,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       pagination: getPaginationMeta(total, page, limit),
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch products', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch products' });
   }
 });
 
@@ -82,7 +83,7 @@ router.get('/low-stock', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: lowStockProducts });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch low stock products', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch low stock products' });
   }
 });
 
@@ -100,7 +101,7 @@ router.get('/export', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: products });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to export products', error: error.message });
+    res.status(500).json({ message: 'Failed to export products' });
   }
 });
 
@@ -114,7 +115,7 @@ router.get('/barcode/:id', async (req: AuthRequest, res: Response) => {
     res.send(buffer);
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to generate barcode', error: error.message });
+    res.status(500).json({ message: 'Failed to generate barcode' });
   }
 });
 
@@ -136,12 +137,13 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: product });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch product', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch product' });
   }
 });
 
 router.post(
   '/',
+  authorize('ADMIN', 'STORE_MANAGER'),
   [
     body('name').notEmpty().withMessage('Product name is required'),
     body('costPrice').isFloat({ min: 0 }).withMessage('Cost price must be a positive number'),
@@ -209,13 +211,14 @@ router.post(
       res.status(201).json({ message: 'Product created successfully', data: product });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create product', error: error.message });
+      res.status(500).json({ message: 'Failed to create product' });
     }
   }
 );
 
 router.put(
   '/:id',
+  authorize('ADMIN', 'STORE_MANAGER'),
   [
     body('name').optional().notEmpty().withMessage('Name cannot be empty'),
     body('costPrice').optional().isFloat({ min: 0 }).withMessage('Cost price must be positive'),
@@ -275,12 +278,12 @@ router.put(
       res.json({ message: 'Product updated successfully', data: product });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to update product', error: error.message });
+      res.status(500).json({ message: 'Failed to update product' });
     }
   }
 );
 
-router.delete('/:id', async (req: AuthRequest, res: Response) => {
+router.delete('/:id', authorize('ADMIN', 'STORE_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const product = await prisma.product.findUnique({ where: { id: req.params.id } });
     if (!product) throw createError(404, 'Product not found');
@@ -303,11 +306,11 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Product archived successfully' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to archive product', error: error.message });
+    res.status(500).json({ message: 'Failed to archive product' });
   }
 });
 
-router.post('/:id/duplicate', async (req: AuthRequest, res: Response) => {
+router.post('/:id/duplicate', authorize('ADMIN', 'STORE_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const original = await prisma.product.findUnique({ where: { id: req.params.id } });
     if (!original) throw createError(404, 'Product not found');
@@ -341,18 +344,18 @@ router.post('/:id/duplicate', async (req: AuthRequest, res: Response) => {
     res.status(201).json({ message: 'Product duplicated successfully', data: duplicate });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to duplicate product', error: error.message });
+    res.status(500).json({ message: 'Failed to duplicate product' });
   }
 });
 
-router.post('/bulk-import', async (req: AuthRequest, res: Response) => {
+router.post('/bulk-import', authorize('ADMIN', 'STORE_MANAGER'), async (req: AuthRequest, res: Response) => {
   try {
     const { products } = req.body;
     if (!Array.isArray(products) || products.length === 0) {
       throw createError(400, 'Products array is required');
     }
 
-    const results = await prisma.$transaction(async (tx) => {
+    const results = await txn(async (tx) => {
       const created = [];
       const errors = [];
 
@@ -405,7 +408,7 @@ router.post('/bulk-import', async (req: AuthRequest, res: Response) => {
     });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to import products', error: error.message });
+    res.status(500).json({ message: 'Failed to import products' });
   }
 });
 

@@ -30,7 +30,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       unreadCount,
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch notifications', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch notifications' });
   }
 });
 
@@ -47,7 +47,7 @@ router.put('/:id/read', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Notification marked as read', data: updated });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to mark notification', error: error.message });
+    res.status(500).json({ message: 'Failed to mark notification' });
   }
 });
 
@@ -60,7 +60,7 @@ router.put('/read-all', async (req: AuthRequest, res: Response) => {
 
     res.json({ message: 'All notifications marked as read' });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to mark notifications', error: error.message });
+    res.status(500).json({ message: 'Failed to mark notifications' });
   }
 });
 

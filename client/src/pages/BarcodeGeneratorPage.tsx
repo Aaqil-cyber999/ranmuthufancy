@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import JsBarcode from 'jsbarcode';
 import {
   Barcode,
@@ -9,6 +10,11 @@ import {
   Copy,
   Package,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import api from '../lib/api';
+import { queryKeys } from '../lib/queryKeys';
+import { LABEL_SIZES, parseBarcodeLabelSettings, printBarcodeLabelsBrowser } from '../lib/barcodeLabels';
+import { isEscPosConnected, printBarcodeLabelsEscPos } from '../components/receipt/escpos';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -31,18 +37,23 @@ function generateBarcodeValue(): string {
   return prefix + timestamp + random;
 }
 
-const LABEL_SIZES: Record<string, { width: number; height: number; cols: number; rows: number }> = {
-  'a4-sticker': { width: 50, height: 30, cols: 4, rows: 8 },
-  'thermal-50x30': { width: 50, height: 30, cols: 1, rows: 1 },
-  'thermal-40x25': { width: 40, height: 25, cols: 1, rows: 1 },
-  'zebra-50x25': { width: 50, height: 25, cols: 1, rows: 1 },
-  'brother-62x38': { width: 62, height: 38, cols: 1, rows: 1 },
-};
-
 export default function BarcodeGeneratorPage() {
   const [items, setItems] = useState<BarcodeItem[]>([]);
-  const [labelSize, setLabelSize] = useState('a4-sticker');
+  const [labelSize, setLabelSize] = useState('thermal-50x30');
   const [showPreview, setShowPreview] = useState(false);
+
+  const { data: settings } = useQuery({
+    queryKey: queryKeys.settings.all,
+    queryFn: async () => {
+      const res = await api.get('/settings');
+      return res.data.data as Record<string, string>;
+    },
+  });
+  const barcodeSettings = parseBarcodeLabelSettings(settings);
+
+  useEffect(() => {
+    setLabelSize(barcodeSettings.labelSize);
+  }, [barcodeSettings.labelSize]);
 
   const [form, setForm] = useState({
     productName: '',
@@ -125,77 +136,34 @@ export default function BarcodeGeneratorPage() {
 
   const totalLabels = items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const handlePrint = () => {
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
-    if (!printWindow) return;
-
+  const handlePrint = async () => {
+    if (items.length === 0) return;
     const size = LABEL_SIZES[labelSize];
-    const isThermal = labelSize !== 'a4-sticker';
+    const printItems = items.map((item) => ({
+      productName: item.productName,
+      sku: item.sku,
+      barcode: item.barcode,
+      price: item.price ? `Rs. ${parseFloat(item.price).toFixed(2)}` : undefined,
+      quantity: item.quantity,
+    }));
 
-    let labelsHtml = '';
-    for (const item of items) {
-      for (let i = 0; i < item.quantity; i++) {
-        const canvas = document.createElement('canvas');
-        try {
-          JsBarcode(canvas, item.barcode, {
-            format: 'CODE128',
-            width: 1.5,
-            height: isThermal ? 35 : 40,
-            fontSize: isThermal ? 10 : 12,
-            displayValue: true,
-            margin: 2,
-          });
-        } catch {
-          continue;
-        }
-        const barcodeDataUrl = canvas.toDataURL('image/png');
-
-        labelsHtml += `
-          <div class="label" style="width:${size.width}mm; height:${size.height}mm; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; border:1px dashed #ccc; padding:2mm; margin:1mm; box-sizing:border-box; page-break-inside:avoid; ${isThermal ? '' : 'page-break-after:auto;'}">
-            <div style="font-size:${isThermal ? '7' : '9'}px; font-weight:bold; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; margin-bottom:1mm;">${item.productName}</div>
-            <img src="${barcodeDataUrl}" style="max-width:100%; height:auto;" />
-            ${item.price ? `<div style="font-size:${isThermal ? '8' : '10'}px; font-weight:bold; margin-top:1mm;">Rs. ${parseFloat(item.price).toFixed(2)}</div>` : ''}
-            <div style="font-size:${isThermal ? '6' : '7'}px; color:#666; margin-top:0.5mm;">${item.sku}</div>
-          </div>
-        `;
+    // Native ESC/POS path: the printer renders CODE128 bars itself (no image
+    // generation). Falls back to the browser (PNG image labels) if the USB
+    // printer is not connected.
+    if (barcodeSettings.printerMode === 'escpos' && isEscPosConnected('barcode')) {
+      const ok = await printBarcodeLabelsEscPos(
+        printItems.map((item) => ({ ...item, widthMm: size.width, heightMm: size.height }))
+      );
+      if (ok) {
+        toast.success(`${totalLabels} label${totalLabels !== 1 ? 's' : ''} sent to printer`);
+        return;
       }
+      toast.error('Printer unavailable, using browser print');
     }
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Print Barcodes</title>
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { font-family: Arial, sans-serif; padding: 5mm; }
-          .label-container {
-            display: ${isThermal ? 'block' : 'flex'};
-            flex-wrap: wrap;
-            gap: 0;
-          }
-          @media print {
-            body { padding: 0; margin: 0; }
-            .no-print { display: none !important; }
-            .label { border: none !important; }
-            ${isThermal
-              ? '.label { width: 50mm !important; height: 30mm !important; }'
-              : '@page { size: A4; margin: 10mm; } .label-container { display: flex; flex-wrap: wrap; justify-content: flex-start; }'
-            }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="no-print" style="padding:10px; border-bottom:1px solid #eee; margin-bottom:10px;">
-          <strong>Barcode Labels Preview</strong> - ${totalLabels} labels (${items.length} products)
-          <button onclick="window.print()" style="margin-left:20px; padding:8px 16px; cursor:pointer; background:#3b82f6; color:white; border:none; border-radius:4px; font-size:14px;">Print Labels</button>
-          <button onclick="window.close()" style="margin-left:8px; padding:8px 16px; cursor:pointer; background:#6b7280; color:white; border:none; border-radius:4px; font-size:14px;">Close</button>
-        </div>
-        <div class="label-container">${labelsHtml}</div>
-      </body>
-      </html>
-    `);
-    printWindow.document.close();
+    // Browser path: print the vector SVG labels through a hidden iframe (the
+    // same reliable path used for receipts), which opens Chrome's print dialog.
+    printBarcodeLabelsBrowser(printItems, size);
   };
 
   const handlePrintAll = () => {
@@ -257,7 +225,7 @@ export default function BarcodeGeneratorPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Input
-                  label="Price ($)"
+                  label="Price (Rs.)"
                   type="number"
                   step="0.01"
                   min="0"
@@ -418,11 +386,11 @@ function BarcodePreview({ item }: { item: BarcodeItem }) {
       try {
         JsBarcode(svgRef.current, item.barcode, {
           format: 'CODE128',
-          width: 1.2,
-          height: 30,
-          fontSize: 9,
+          width: 1.5,
+          height: 44,
+          fontSize: 12,
           displayValue: true,
-          margin: 2,
+          margin: 4,
         });
       } catch {
         // barcode generation failed
@@ -432,13 +400,13 @@ function BarcodePreview({ item }: { item: BarcodeItem }) {
 
   return (
     <div className="flex flex-col items-center rounded border border-gray-200 bg-white p-2 dark:border-gray-600 dark:bg-gray-800">
-      <div className="max-w-[80px] truncate text-[8px] font-bold text-gray-900 dark:text-white">
+      <div className="max-w-full truncate px-1 text-center text-[10px] font-bold text-gray-900 dark:text-white">
         {item.productName}
       </div>
-      <svg ref={svgRef} className="max-w-[80px]" />
+      <svg ref={svgRef} className="h-auto max-w-full" />
       {item.price && (
-        <div className="text-[9px] font-bold text-gray-900 dark:text-white">
-          Rs. ${parseFloat(item.price).toFixed(2)}
+        <div className="text-[11px] font-bold text-gray-900 dark:text-white">
+          Rs. {parseFloat(item.price).toFixed(2)}
         </div>
       )}
     </div>

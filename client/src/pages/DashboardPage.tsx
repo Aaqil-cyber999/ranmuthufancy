@@ -34,6 +34,7 @@ export default function DashboardPage() {
       const res = await api.get('/reports/dashboard');
       return res.data.data as DashboardData;
     },
+    refetchInterval: 60000,
   });
 
   const parseNum = (v: string | number | undefined) => {
@@ -48,6 +49,16 @@ export default function DashboardPage() {
       </div>
     );
   }
+
+  const todayLabel = new Date().toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  const monthLabel = new Date().toLocaleDateString(undefined, {
+    month: 'long',
+    year: 'numeric',
+  });
 
   const totalSales = parseNum(dashboard?.monthlySales?.revenue);
   const todaySales = parseNum(dashboard?.todaySales?.revenue);
@@ -64,21 +75,27 @@ export default function DashboardPage() {
           icon={<DollarSign className="h-6 w-6" />}
           label="Total Sales (Monthly)"
           value={formatCurrency(totalSales)}
+          subtitle={monthLabel}
+          accent="blue"
         />
         <StatsCard
           icon={<ShoppingCart className="h-6 w-6" />}
           label="Today's Sales"
           value={formatCurrency(todaySales)}
+          subtitle={todayLabel}
+          accent="blue"
         />
         <StatsCard
           icon={<Package className="h-6 w-6" />}
           label="Total Products"
           value={dashboard?.totalProducts || 0}
+          accent="indigo"
         />
         <StatsCard
           icon={<Users className="h-6 w-6" />}
           label="Total Customers"
           value={dashboard?.totalCustomers || 0}
+          accent="purple"
         />
       </div>
 
@@ -88,21 +105,25 @@ export default function DashboardPage() {
           icon={<TrendingUp className="h-6 w-6" />}
           label="Net Profit"
           value={formatCurrency(netProfit)}
+          accent="green"
         />
         <StatsCard
           icon={<DollarSign className="h-6 w-6" />}
           label="Total Expenses (Monthly)"
           value={formatCurrency(totalExpenses)}
+          accent="amber"
         />
         <StatsCard
           icon={<Warehouse className="h-6 w-6" />}
           label="Total Stock Value"
           value={formatCurrency(totalStockValue)}
+          accent="sky"
         />
         <StatsCard
           icon={<AlertTriangle className="h-6 w-6" />}
           label="Low Stock Items"
           value={lowStockCount}
+          accent="red"
         />
       </div>
 

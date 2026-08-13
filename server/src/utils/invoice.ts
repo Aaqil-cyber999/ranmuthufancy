@@ -9,6 +9,7 @@ export const generateInvoiceNumber = async (): Promise<string> => {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
 
+  // Uses the createdAt index — fast even with many historical sales.
   const count = await prisma.sale.count({
     where: {
       createdAt: {

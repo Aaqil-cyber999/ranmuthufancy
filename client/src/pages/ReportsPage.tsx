@@ -26,7 +26,13 @@ export default function ReportsPage() {
     queryKey: queryKeys.reports.sales({ period, startDate, endDate }),
     queryFn: async () => {
       const res = await api.get(`/reports/sales?period=${period}${dateParams}`);
-      return res.data.data;
+      return (res.data.data as any[]).map((row) => ({
+        ...row,
+        date: new Date(row.period).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        }),
+      }));
     },
   });
 
@@ -34,7 +40,13 @@ export default function ReportsPage() {
     queryKey: queryKeys.reports.profit({ period, startDate, endDate }),
     queryFn: async () => {
       const res = await api.get(`/reports/profit?period=${period}${dateParams}`);
-      return res.data.data;
+      return (res.data.data as any[]).map((row) => ({
+        ...row,
+        date: new Date(row.period).toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        }),
+      }));
     },
   });
 
@@ -97,10 +109,22 @@ export default function ReportsPage() {
 
       {/* Summary Stats */}
       {summaryStats && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Card>
-            <p className="text-sm text-gray-500 dark:text-gray-400">Total Revenue</p>
-            <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{formatCurrency(summaryStats.totalSales)}</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Gross Sales (before discounts)</p>
+            <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{formatCurrency(summaryStats.grossSales)}</p>
+          </Card>
+          <Card>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Returns</p>
+            <p className="mt-1 text-2xl font-bold text-red-500">{formatCurrency(summaryStats.returns || 0)}</p>
+          </Card>
+          <Card>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Total Discounts</p>
+            <p className="mt-1 text-2xl font-bold text-red-500">{formatCurrency(summaryStats.totalDiscount)}</p>
+          </Card>
+          <Card>
+            <p className="text-sm text-gray-500 dark:text-gray-400">Net Sales (after returns & discounts)</p>
+            <p className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{formatCurrency(summaryStats.netSales ?? summaryStats.totalSales)}</p>
           </Card>
           <Card>
             <p className="text-sm text-gray-500 dark:text-gray-400">Total Cost</p>
@@ -129,7 +153,9 @@ export default function ReportsPage() {
                 <XAxis dataKey="date" fontSize={12} tickLine={false} />
                 <YAxis fontSize={12} tickLine={false} />
                 <Tooltip formatter={(value: number) => formatCurrency(value)} />
-                <Bar dataKey="sales" fill="#3b82f6" radius={[4, 4, 0, 0]} name="Sales" />
+                <Legend />
+                <Bar dataKey="revenue" fill="#3b82f6" radius={[4, 4, 0, 0]} name="Sales" />
+                <Bar dataKey="returns" fill="#ef4444" radius={[4, 4, 0, 0]} name="Returns" />
               </BarChart>
             </ResponsiveContainer>
           )}

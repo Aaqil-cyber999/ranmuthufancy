@@ -31,7 +31,7 @@ function AppInit({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-600 text-2xl font-bold text-white animate-pulse">
-            POS
+            QB
           </div>
           <p className="text-sm text-gray-500 dark:text-gray-400">Loading...</p>
         </div>

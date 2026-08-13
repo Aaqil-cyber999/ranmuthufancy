@@ -44,7 +44,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
       summary: { totalAmount, count: total },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch expenses', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch expenses' });
   }
 });
 
@@ -82,7 +82,7 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch expense summary', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch expense summary' });
   }
 });
 
@@ -93,7 +93,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: expense });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch expense', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch expense' });
   }
 });
 
@@ -134,7 +134,7 @@ router.post(
       res.status(201).json({ message: 'Expense created', data: expense });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create expense', error: error.message });
+      res.status(500).json({ message: 'Failed to create expense' });
     }
   }
 );
@@ -163,7 +163,7 @@ router.put(
       res.json({ message: 'Expense updated', data: updated });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to update expense', error: error.message });
+      res.status(500).json({ message: 'Failed to update expense' });
     }
   }
 );
@@ -177,7 +177,7 @@ router.delete('/:id', authorize('ADMIN'), async (req: AuthRequest, res: Response
     res.json({ message: 'Expense deleted' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to delete expense', error: error.message });
+    res.status(500).json({ message: 'Failed to delete expense' });
   }
 });
 

@@ -8,9 +8,15 @@ const api = axios.create({
   },
 });
 
+const clearSession = () => {
+  sessionStorage.removeItem('token');
+  sessionStorage.removeItem('refreshToken');
+  sessionStorage.removeItem('user');
+};
+
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = sessionStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -19,20 +25,69 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+let isRefreshing = false;
+let failedQueue: Array<{ resolve: (value?: unknown) => void; reject: (reason?: unknown) => void }> = [];
+
+const processQueue = (error: unknown, token: string | null) => {
+  failedQueue.forEach((prom) => {
+    if (error) prom.reject(error);
+    else prom.resolve(token);
+  });
+  failedQueue = [];
+};
+
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('user');
-      window.location.href = '/login';
-      toast.error('Session expired. Please login again.');
-    } else if (error.response?.status === 403) {
+  async (error) => {
+    const originalRequest = error.config as
+      | (import('axios').InternalAxiosRequestConfig & { _retry?: boolean })
+      | undefined;
+    const url = originalRequest?.url || '';
+
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !url.includes('/auth/login') &&
+      !url.includes('/auth/refresh')
+    ) {
+      const refreshToken = sessionStorage.getItem('refreshToken');
+      if (refreshToken) {
+        if (isRefreshing) {
+          return new Promise((resolve, reject) => {
+            failedQueue.push({ resolve, reject });
+          }).then(() => api(originalRequest));
+        }
+
+        originalRequest._retry = true;
+        isRefreshing = true;
+        try {
+          const response = await api.post('/auth/refresh', { refreshToken });
+          const { accessToken, refreshToken: newRefreshToken } = response.data.data;
+          sessionStorage.setItem('token', accessToken);
+          if (newRefreshToken) {
+            sessionStorage.setItem('refreshToken', newRefreshToken);
+          }
+          processQueue(null, accessToken);
+          originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+          return api(originalRequest);
+        } catch (refreshError) {
+          processQueue(refreshError, null);
+          clearSession();
+          window.location.href = '/login';
+          toast.error('Session expired. Please login again.');
+          return Promise.reject(refreshError);
+        } finally {
+          isRefreshing = false;
+        }
+      }
+    }
+
+    if (error.response?.status === 403) {
       toast.error('You do not have permission to perform this action.');
-    } else if (error.response?.data?.message) {
+    } else if (error.response?.status !== 401 && error.response?.data?.message) {
       toast.error(error.response.data.message);
-    } else {
+    } else if (!error.response) {
       toast.error('An unexpected error occurred.');
     }
     return Promise.reject(error);

@@ -1,0 +1,93 @@
+import type { CSSProperties } from 'react';
+
+/** Thermal receipt paper width in millimeters. Change to 58 for 58mm printers. */
+export const RECEIPT_WIDTH_MM = 80;
+
+export const paperStyle: CSSProperties = {
+  width: `${RECEIPT_WIDTH_MM}mm`,
+  margin: '0 auto',
+  padding: '10px 8px',
+  boxSizing: 'border-box',
+  backgroundColor: '#ffffff',
+  color: '#000000',
+  fontFamily: '"Courier New", "Courier", monospace',
+  fontSize: '12px',
+  lineHeight: '1.5',
+};
+
+export const centerStyle: CSSProperties = { textAlign: 'center' };
+
+export const boldStyle: CSSProperties = { fontWeight: 'bold' };
+
+export const shopNameStyle: CSSProperties = {
+  fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
+  fontWeight: 'bold',
+  fontSize: '17px',
+  textAlign: 'center',
+  textTransform: 'uppercase',
+  letterSpacing: '1px',
+};
+
+export const subStyle: CSSProperties = {
+  fontSize: '11px',
+  textAlign: 'center',
+};
+
+export const dividerStyle: CSSProperties = {
+  borderTop: '1px dashed #000000',
+  margin: '8px 0',
+};
+
+export const rowStyle: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+};
+
+/** Left side of a receipt info row — shrinks/ellipsis instead of wrapping
+ *  so the right (value) column never gets pushed down or misaligned. */
+export const rowLabelStyle: CSSProperties = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+/** Right side of a receipt info row — pinned to the right edge. */
+export const rowValueStyle: CSSProperties = {
+  whiteSpace: 'nowrap',
+  marginLeft: '4px',
+  flexShrink: 0,
+};
+
+export const tableStyle: CSSProperties = {
+  width: '100%',
+  borderCollapse: 'collapse',
+  fontSize: '11px',
+};
+
+export const thStyle: CSSProperties = {
+  fontWeight: 'bold',
+  textAlign: 'left',
+  padding: '2px 2px',
+  borderBottom: '1px dashed #000000',
+};
+
+export const thRightStyle: CSSProperties = {
+  fontWeight: 'bold',
+  textAlign: 'right',
+  padding: '2px 2px',
+  borderBottom: '1px dashed #000000',
+};
+
+export const tdStyle: CSSProperties = {
+  padding: '2px 2px',
+  verticalAlign: 'top',
+  borderBottom: '1px solid #e5e5e5',
+};
+
+export const tdLeftStyle: CSSProperties = { ...tdStyle, textAlign: 'left' };
+
+export const tdCenterStyle: CSSProperties = { ...tdStyle, textAlign: 'center' };
+
+export const tdRightStyle: CSSProperties = { ...tdStyle, textAlign: 'right' };

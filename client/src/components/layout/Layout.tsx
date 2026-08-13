@@ -2,6 +2,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { useUIStore } from '../../stores/uiStore';
 import { useAuthStore } from '../../stores/authStore';
 
@@ -15,7 +16,7 @@ export function Layout() {
   const hideChrome = isCashier && isPosPage;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-gray-50 to-primary-100/70 dark:from-gray-950 dark:via-gray-900 dark:to-primary-950/40">
       {!hideChrome && <Sidebar />}
       <div
         className={clsx(
@@ -24,8 +25,10 @@ export function Layout() {
         )}
       >
         {!hideChrome && <Header />}
-        <main className={clsx(hideChrome && 'p-0')}>
-          <Outlet />
+        <main className={clsx(hideChrome ? 'p-0' : 'p-6')}>
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

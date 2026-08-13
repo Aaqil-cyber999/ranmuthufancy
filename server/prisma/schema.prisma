@@ -85,9 +85,28 @@ model User {
   sales         Sale[]
   heldBills     HeldBill[]
   activityLogs  ActivityLog[]
+  returns       Return[]
+  refreshTokens RefreshToken[]
 
   @@index([role])
   @@index([email])
+}
+
+model RefreshToken {
+  id                 String    @id @default(cuid())
+  tokenHash          String    @unique
+  userId             String
+  userAgent          String?
+  ipAddress          String?
+  expiresAt          DateTime
+  revokedAt          DateTime?
+  replacedByTokenId  String?
+  createdAt          DateTime  @default(now())
+
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Category {
@@ -224,14 +243,20 @@ model Sale {
 }
 
 model SaleItem {
-  id          String   @id @default(cuid())
-  saleId      String
-  productId   String
-  quantity    Int
-  unitPrice   Float
-  costPrice   Float
-  discount    Float    @default(0)
-  totalAmount Float
+  id                String   @id @default(cuid())
+  saleId            String
+  productId         String
+  quantity          Int
+  returnedQty       Int      @default(0)
+  unitPrice         Float
+  originalUnitPrice Float    @default(0)
+  finalUnitPrice    Float    @default(0)
+  discountPerUnit   Float    @default(0)
+  totalDiscount     Float    @default(0)
+  discountReason    String?
+  costPrice         Float
+  discount          Float    @default(0)
+  totalAmount       Float
 
   sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product     Product  @relation(fields: [productId], references: [id])
@@ -254,31 +279,47 @@ model Payment {
 }
 
 model Return {
-  id            String    @id @default(cuid())
-  saleId        String
+  id            String        @id @default(cuid())
+  returnNumber  String        @unique
+  saleId        String?
+  userId        String
   reason        String?
+  refundMethod  PaymentMethod @default(CASH)
   totalAmount   Float
-  status        OrderStatus @default(COMPLETED)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  status        OrderStatus   @default(COMPLETED)
+  isManual      Boolean       @default(false)
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  sale          Sale      @relation(fields: [saleId], references: [id])
+  sale          Sale?         @relation(fields: [saleId], references: [id])
+  user          User          @relation(fields: [userId], references: [id])
   items         ReturnItem[]
 
   @@index([saleId])
+  @@index([userId])
   @@index([createdAt])
 }
 
 model ReturnItem {
-  id          String  @id @default(cuid())
-  returnId    String
-  productId   String
-  quantity    Int
-  unitPrice   Float
-  totalAmount Float
+  id              String   @id @default(cuid())
+  returnId        String
+  productId       String
+  quantity        Int
+  unitPrice       Float
+  originalPrice   Float    @default(0)
+  discountPerUnit Float    @default(0)
+  totalDiscount   Float    @default(0)
+  refundAmount    Float    @default(0)
+  totalAmount     Float
+  reason          String?
+  restock         Boolean  @default(true)
 
-  return      Return  @relation(fields: [returnId], references: [id], onDelete: Cascade)
-  product     Product @relation(fields: [productId], references: [id])
+  return          Return   @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  product         Product  @relation(fields: [productId], references: [id])
+
+  @@index([returnId])
+  @@index([productId])
 }
 
 model PurchaseOrder {
@@ -339,15 +380,17 @@ model SupplierPayment {
 }
 
 model StockMovement {
-  id          String            @id @default(cuid())
-  productId   String
-  type        StockMovementType
-  quantity    Int
-  reference   String?
-  notes       String?
-  createdAt   DateTime          @default(now())
+  id           String            @id @default(cuid())
+  productId    String
+  type         StockMovementType
+  quantity     Int
+  prevQuantity Int?
+  newQuantity  Int?
+  reference    String?
+  notes        String?
+  createdAt    DateTime          @default(now())
 
-  product     Product           @relation(fields: [productId], references: [id])
+  product      Product           @relation(fields: [productId], references: [id])
 
   @@index([productId])
   @@index([type])

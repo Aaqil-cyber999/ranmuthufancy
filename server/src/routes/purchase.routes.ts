@@ -2,13 +2,17 @@ import { Router, Response } from 'express';
 import { body } from 'express-validator';
 import prisma from '../config/database';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { authorize } from '../middleware/rbac';
 import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagination';
 import { generateOrderNumber } from '../utils/invoice';
+import { txn } from '../utils/txn';
 
 const router = Router();
 router.use(authenticate);
+// Purchase orders are a privileged financial workflow — never allow CASHIER to create/alter them.
+router.use(authorize('ADMIN', 'STORE_MANAGER'));
 
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
@@ -44,7 +48,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: orders, pagination: getPaginationMeta(total, page, limit) });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch purchase orders', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch purchase orders' });
   }
 });
 
@@ -62,7 +66,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: order });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch purchase order', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch purchase order' });
   }
 });
 
@@ -126,7 +130,7 @@ router.post(
       res.status(201).json({ message: 'Purchase order created', data: order });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create purchase order', error: error.message });
+      res.status(500).json({ message: 'Failed to create purchase order' });
     }
   }
 );
@@ -157,7 +161,7 @@ router.put('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Purchase order updated', data: updated });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to update purchase order', error: error.message });
+    res.status(500).json({ message: 'Failed to update purchase order' });
   }
 });
 
@@ -168,24 +172,38 @@ router.put('/:id/receive', async (req: AuthRequest, res: Response) => {
       include: { items: true },
     });
     if (!order) throw createError(404, 'Purchase order not found');
-    if (order.status === 'RECEIVED') throw createError(400, 'Order already fully received');
     if (order.status === 'CANCELLED') throw createError(400, 'Cannot receive cancelled order');
 
     const { receivedItems } = req.body;
 
-    const result = await prisma.$transaction(async (tx) => {
-      for (const item of order.items) {
-        const receivedQty = receivedItems
-          ? receivedItems.find((ri: any) => ri.productId === item.productId)?.quantity || item.quantity
-          : item.quantity - item.receivedQty;
+    const result = await txn(async (tx) => {
+      // ==== CONCURRENCY GUARD ====
+      // Lock the purchase order so concurrent partial receives on the same order
+      // serialize, then re-read its items fresh to compute remaining quantities.
+      await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${order.id} FOR UPDATE`;
+      const freshOrder = await tx.purchaseOrder.findUnique({
+        where: { id: order.id },
+        include: { items: true },
+      });
+      if (!freshOrder) throw createError(404, 'Purchase order not found');
+      if (freshOrder.status === 'CANCELLED') throw createError(400, 'Cannot receive cancelled order');
+
+      for (const item of freshOrder.items) {
+        const requested = receivedItems
+          ? receivedItems.find((ri: any) => ri.productId === item.productId)?.quantity
+          : undefined;
+        const remaining = item.quantity - item.receivedQty;
+        const receivedQty = requested !== undefined && requested !== '' ? Math.min(parseInt(requested) || 0, remaining) : remaining;
 
         if (receivedQty <= 0) continue;
 
-        // Increase stock
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stockQuantity: { increment: receivedQty } },
-        });
+        // Atomic increment with audit trail (previous -> resulting quantity).
+        const updated: any[] = await tx.$queryRaw`
+          UPDATE "Product" p
+          SET "stockQuantity" = p."stockQuantity" + ${receivedQty}, "updatedAt" = NOW()
+          WHERE p."id" = ${item.productId}
+          RETURNING p."id", (p."stockQuantity" - ${receivedQty})::int AS "prevQuantity", p."stockQuantity"::int AS "newQuantity"
+        `;
 
         // Update received qty on purchase item
         await tx.purchaseItem.update({
@@ -199,6 +217,8 @@ router.put('/:id/receive', async (req: AuthRequest, res: Response) => {
             productId: item.productId,
             type: 'PURCHASE',
             quantity: receivedQty,
+            prevQuantity: updated[0]?.prevQuantity ?? null,
+            newQuantity: updated[0]?.newQuantity ?? null,
             reference: order.orderNumber,
             notes: `Purchase order received - ${order.orderNumber}`,
           },
@@ -232,7 +252,7 @@ router.put('/:id/receive', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Stock received successfully', data: result });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to receive stock', error: error.message });
+    res.status(500).json({ message: 'Failed to receive stock' });
   }
 });
 
@@ -258,7 +278,7 @@ router.post('/:id/payment', async (req: AuthRequest, res: Response) => {
     res.status(201).json({ message: 'Payment recorded', data: payment });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to record payment', error: error.message });
+    res.status(500).json({ message: 'Failed to record payment' });
   }
 });
 

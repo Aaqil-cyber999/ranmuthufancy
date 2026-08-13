@@ -18,6 +18,31 @@ function generateBarcode(): string {
 async function main() {
   console.log('Seeding database...');
 
+  // The seed wipes all data and creates default accounts, so it must never run
+  // against a production database. Create real accounts manually instead.
+  if (process.env.NODE_ENV === 'production') {
+    console.error(
+      'Refusing to run the seed script against a production database. ' +
+        'Create accounts manually from the Users screen after the first login.'
+    );
+    process.exit(1);
+  }
+
+  // Guard against accidentally seeding known-default credentials even in dev.
+  const KNOWN_WEAK_PASSWORDS = ['admin123', 'cashier123', 'manager123'];
+  const seedPasswords = {
+    SEED_ADMIN_PASSWORD: 'admin123',
+    SEED_CASHIER_PASSWORD: 'cashier123',
+    SEED_MANAGER_PASSWORD: 'manager123',
+  };
+  for (const [envKey] of Object.entries(seedPasswords)) {
+    const provided = process.env[envKey];
+    if (provided && KNOWN_WEAK_PASSWORDS.includes(provided)) {
+      console.error(`Refusing to seed with the known-default password set via ${envKey}.`);
+      process.exit(1);
+    }
+  }
+
   // Clear existing data
   await prisma.notification.deleteMany();
   await prisma.activityLog.deleteMany();
@@ -32,6 +57,8 @@ async function main() {
   await prisma.supplierPayment.deleteMany();
   await prisma.purchaseOrder.deleteMany();
   await prisma.expense.deleteMany();
+  await prisma.heldBillItem.deleteMany();
+  await prisma.heldBill.deleteMany();
   await prisma.product.deleteMany();
   await prisma.category.deleteMany();
   await prisma.brand.deleteMany();
@@ -41,9 +68,10 @@ async function main() {
 
   // ==================== USERS ====================
   console.log('Creating users...');
-  const password = await bcrypt.hash('admin123', 12);
-  const cashierPassword = await bcrypt.hash('cashier123', 12);
-  const managerPassword = await bcrypt.hash('manager123', 12);
+  // Read bootstrap passwords from environment; fall back to known dev values only for local seeding.
+  const password = await bcrypt.hash(process.env.SEED_ADMIN_PASSWORD || 'admin123', 12);
+  const cashierPassword = await bcrypt.hash(process.env.SEED_CASHIER_PASSWORD || 'cashier123', 12);
+  const managerPassword = await bcrypt.hash(process.env.SEED_MANAGER_PASSWORD || 'manager123', 12);
 
   const admin = await prisma.user.create({
     data: {
@@ -242,29 +270,91 @@ async function main() {
   ];
 
   const products: any[] = [];
-  for (let i = 0; i < productsData.length; i++) {
-    const pData = productsData[i];
-    const barcode = '480' + (i + 1).toString().padStart(9, '0') + randomInt(100, 999).toString();
+
+  const createProduct = async (data: any, seq: number) => {
     const product = await prisma.product.create({
       data: {
-        ...pData,
-        barcode,
-        discountRate: 0,
-        unit: 'pcs',
+        ...data,
+        barcode: '480' + seq.toString().padStart(9, '0') + randomInt(100, 999).toString(),
+        discountRate: data.discountRate ?? 0,
+        unit: data.unit ?? 'pcs',
       },
     });
     products.push(product);
 
     // Create initial stock movement
-    if (pData.stockQuantity > 0) {
+    if (data.stockQuantity > 0) {
       await prisma.stockMovement.create({
         data: {
           productId: product.id,
           type: 'MANUAL' as StockMovementType,
-          quantity: pData.stockQuantity,
+          quantity: data.stockQuantity,
           notes: 'Initial stock from seed data',
         },
       });
+    }
+    return product;
+  };
+
+  for (let i = 0; i < productsData.length; i++) {
+    await createProduct(productsData[i], i + 1);
+  }
+
+  // Generate additional products up to ~1000 total
+  console.log('Generating additional products up to ~1000...');
+  const brandIdPool = brands.map((b) => b.id);
+  const supplierIdPool = suppliers.map((s) => s.id);
+  const productNamePool: { categoryId: string; names: string[] }[] = [
+    { categoryId: categories[0].id, names: ['Smartphone', 'Bluetooth Speaker', 'Wireless Earbuds', 'Power Bank', 'HDMI Cable', 'USB-C Hub', 'LED Monitor', 'Mechanical Keyboard', 'Gaming Mouse', 'Webcam 1080p', 'WiFi Router', 'External SSD', 'Headphones', 'Smart Watch', 'Tablet Stand', 'Charging Dock', 'Micro SD Card 128GB', 'Phone Case', 'Screen Protector', 'LED Strip Lights', 'Smart Plug', 'Wireless Charger', 'Mini Projector', 'Soundbar', 'USB Flash Drive'] },
+    { categoryId: categories[1].id, names: ['Basmati Rice 1kg', 'Sugar 1kg', 'Salt 500g', 'Wheat Flour 1kg', 'Cooking Oil 1L', 'Pasta 500g', 'Canned Beans', 'Tomato Ketchup 340g', 'Milk 1L', 'Butter 250g', 'Cheddar Cheese 200g', 'Greek Yogurt 500ml', 'Whole Wheat Bread', 'Free Range Eggs 12', 'Green Tea 250g', 'Instant Coffee 200g', 'Corn Flakes 500g', 'Honey 250g', 'Strawberry Jam 340g', 'Peanut Butter 340g', 'Chocolate Bar', 'Granola 400g', 'Maple Syrup 250ml', 'Pancake Mix 500g', 'Coconut Milk 400ml'] },
+    { categoryId: categories[2].id, names: ['Cotton T-Shirt', 'Hoodie', 'Slim Fit Jeans', 'Denim Jacket', 'Running Sneakers', 'Summer Dress', 'Pleated Skirt', 'Casual Shorts', 'Knit Sweater', 'Winter Coat', 'Wool Scarf', 'Baseball Cap', 'Socks Pack', 'Leather Belt', 'Leather Handbag', 'Travel Backpack', 'Cotton Pajamas', 'Swim Trunks', 'Silk Blouse', 'Cardigan', 'Polo Shirt', 'Chino Pants', 'Windbreaker', 'Rain Jacket', 'Sports Leggings'] },
+    { categoryId: categories[3].id, names: ['Drip Coffee Maker', 'Electric Kettle', '4-Slice Toaster', 'Rice Cooker', 'Microwave Oven', 'Stand Mixer', 'Food Processor', 'Cold Press Juicer', 'Steam Iron', 'Robot Vacuum', 'Air Purifier', 'Standing Fan', 'Space Heater', 'Immersion Blender', 'Chef Knife Set', 'Non-Stick Cookware Set', 'Bamboo Cutting Board', 'Glass Storage Containers', 'Measuring Cups Set', 'Cast Iron Skillet', 'Dish Drying Rack', 'French Press', 'Slow Cooker', 'Toaster Oven', 'Egg Boiler'] },
+    { categoryId: categories[4].id, names: ['Shampoo 250ml', 'Conditioner 250ml', 'Body Wash 500ml', 'Face Wash 150ml', 'Day Cream 50ml', 'Sunscreen SPF50', 'Toothbrush 4-Pack', 'Mouthwash 500ml', 'Deodorant 150ml', 'Eau de Parfum 50ml', 'Hair Oil 100ml', 'Shaving Cream', 'Razor Pack', 'Nail Polish', 'Lip Balm', 'Hand Cream', 'Clay Face Mask', 'Body Lotion 400ml', 'Anti-Dandruff Shampoo', 'Hair Styling Gel', 'Bar Soap 3-Pack', 'Toner 200ml', 'Serum 30ml', 'Bath Salt', 'Hair Mask'] },
+    { categoryId: categories[5].id, names: ['Soccer Ball', 'Basketball', 'Tennis Balls 3-Pack', 'Cricket Bat', 'Skipping Rope', 'Adjustable Dumbbells', 'Kettlebell 8kg', 'Resistance Band Set', 'Insulated Water Bottle', 'Gym Gloves', 'Camping Tent 2P', 'Sleeping Bag', 'Hiking Backpack 40L', 'LED Flashlight', 'Swimming Goggles', 'Cycle Helmet', 'Badminton Racket', 'Shuttlecocks Pack', 'Fitness Tracker Band', 'Yoga Blocks 2-Pack', 'Jump Rope', 'Protein Shaker', 'Foam Roller', 'Exercise Mat', 'Camping Chair'] },
+    { categoryId: categories[6].id, names: ['Bestseller Novel', 'Recipe Cookbook', 'Biography', 'Pocket Dictionary', 'Atlas', 'Adult Coloring Book', 'Sketch Pad A4', 'Gel Pens 12-Pack', 'HB Pencils 24-Pack', 'Highlighter Set', 'Glue Sticks 4-Pack', 'Office Scissors', 'Stapler + Staples', 'Scientific Calculator', 'Geometry Set', 'Sticky Notes Pack', 'Hanging File Folders', 'Ring Binder', 'A5 Notebook', 'Whiteboard Markers', 'Ballpoint Pens 10-Pack', 'Correction Tape', 'Paper Clips Box', 'Envelopes A4', 'Desk Organizer'] },
+    { categoryId: categories[7].id, names: ['Building Blocks Set', 'Action Figure', 'Doll House', 'RC Racing Car', 'Puzzle 1000pcs', 'Wooden Chess Set', 'Playing Cards', 'Strategy Board Game', 'Plush Teddy Bear', 'Toy Train Set', 'Water Blaster', 'Play Dough Kit', 'Rainbow Kite', 'Musical Toy Set', 'Robot Toy', 'Mini Drum Kit', 'Science Experiment Kit', 'Speed Cube', 'Die-Cast Car Set', 'Bubble Machine', 'Dinosaur Toy', 'Building Blocks 500pcs', 'Puppet Theater', 'Rock Painting Kit', 'Magic Set'] },
+    { categoryId: categories[8].id, names: ['Car Wax', 'Windshield Cleaner', 'Tire Shine', 'Car Polish', 'Leather Seat Covers', 'All-Weather Floor Mats', 'Steering Wheel Cover', 'Battery Jump Starter', 'Digital Tire Gauge', 'Handheld Car Vacuum', 'Dash Camera', 'Portable Air Compressor', 'USB Car Charger', 'GPS Tracker', 'Roof Cargo Box', 'Wiper Blade Set', 'Interior Cleaner', 'Microfiber Cloth Pack', 'Car Shampoo', 'Brake Fluid 1L', 'Coolant 2L', 'Engine Oil 5W-30', 'Mud Flaps', 'Sunshade', 'Car Cover'] },
+    { categoryId: categories[9].id, names: ['Dog Food 5kg', 'Cat Food 2kg', 'Bird Seed 1kg', 'Fish Flakes 250g', 'Dog Treats', 'Cat Treats', 'Pet Shampoo', 'Pet Grooming Brush', 'Dog Leash', 'Clumping Cat Litter', 'Orthopedic Pet Bed', 'Aquarium Filter', 'Pet Squeaky Toys', 'Hamster Cage', 'Pet Carrier', 'Pet Water Fountain', 'Stainless Pet Bowls', 'Pet Nail Clippers', 'Absorbent Pet Towel', 'Puppy Training Pads', 'Rabbit Food 2kg', 'Dog Collar', 'Cat Scratching Post', 'Pet First Aid Kit', 'Bird Cage'] },
+  ];
+  const nameSuffixes = ['', ' Plus', ' Pro', ' Max', ' Lite'];
+
+  const generatedData: any[] = [];
+  let generatedCount = 0;
+  const targetGenerated = 1000 - productsData.length;
+
+  outer: for (const pool of productNamePool) {
+    for (const baseName of pool.names) {
+      for (let v = 0; v < nameSuffixes.length; v++) {
+        if (generatedCount >= targetGenerated) break outer;
+        const hasBrand = generatedCount % 2 === 0;
+        const costPrice = randomFloat(1, 800);
+        generatedData.push({
+          name: `${baseName}${nameSuffixes[v]}`,
+          sku: `SKU-GEN-${(generatedCount + 1).toString().padStart(5, '0')}`,
+          description: `${baseName}${nameSuffixes[v]}`,
+          costPrice,
+          sellingPrice: parseFloat((costPrice * randomFloat(1.25, 2.5)).toFixed(2)),
+          stockQuantity: randomInt(0, 250),
+          minStockLevel: randomInt(0, 25),
+          discountRate: randomInt(0, 20),
+          categoryId: pool.categoryId,
+          brandId: hasBrand ? brandIdPool[randomInt(0, brandIdPool.length - 1)] : null,
+          supplierId: supplierIdPool[randomInt(0, supplierIdPool.length - 1)],
+        });
+        generatedCount++;
+      }
+    }
+  }
+
+  console.log(`  Creating ${generatedData.length} additional products...`);
+  const batchSize = 10;
+  for (let i = 0; i < generatedData.length; i += batchSize) {
+    const batch = generatedData.slice(i, i + batchSize);
+    const seqBase = productsData.length + 1 + i;
+    await Promise.all(batch.map((data, idx) => createProduct(data, seqBase + idx)));
+    const done = Math.min(i + batchSize, generatedData.length);
+    if (done % 200 === 0 || done >= generatedData.length) {
+      console.log(`  Progress: ${done} / ${generatedData.length} products created`);
     }
   }
 
@@ -285,15 +375,22 @@ async function main() {
       usedProducts.add(product.id);
 
       const qty = randomInt(1, 3);
-      const itemDiscount = randomFloat(0, product.sellingPrice * 0.1);
-      const itemTotal = product.sellingPrice * qty - itemDiscount;
+      const finalUnitPrice = parseFloat((product.sellingPrice * randomFloat(0.9, 1)).toFixed(2));
+      const originalUnitPrice = product.sellingPrice;
+      const discountPerUnit = parseFloat((originalUnitPrice - finalUnitPrice).toFixed(2));
+      const totalDiscount = parseFloat((discountPerUnit * qty).toFixed(2));
+      const itemTotal = parseFloat((finalUnitPrice * qty).toFixed(2));
 
       saleItems.push({
         productId: product.id,
         quantity: qty,
-        unitPrice: product.sellingPrice,
+        unitPrice: finalUnitPrice,
+        originalUnitPrice,
+        finalUnitPrice,
+        discountPerUnit,
+        totalDiscount,
         costPrice: product.costPrice,
-        discount: itemDiscount,
+        discount: totalDiscount,
         totalAmount: itemTotal,
       });
     }
@@ -311,7 +408,7 @@ async function main() {
 
     const sale = await prisma.sale.create({
       data: {
-        invoiceNumber: `INV-${(i + 1).toString().padStart(4, '0')}`,
+        invoiceNumber: (i + 1).toString().padStart(4, '0'),
         customerId: randomInt(0, 3) === 0 ? null : customers[randomInt(0, customers.length - 1)].id,
         userId: salesUser[i % 3].id,
         subtotal,
@@ -432,18 +529,21 @@ async function main() {
   // ==================== SETTINGS ====================
   console.log('Creating default settings...');
   const settingsData = [
-    { key: 'business_name', value: 'POS Store' },
-    { key: 'business_address', value: '123 Business Street, City, Country' },
+    { key: 'business_name', value: 'Ranmuthu Fancy' },
+    { key: 'business_address', value: '55/B/42 Jayarathna Mw, Gampola' },
     { key: 'business_phone', value: '+1-555-POS-STORE' },
     { key: 'business_email', value: 'info@posstore.com' },
-    { key: 'currency', value: 'USD' },
-    { key: 'currency_symbol', value: '$' },
+    { key: 'currency', value: 'PKR' },
+    { key: 'currency_symbol', value: 'Rs.' },
     { key: 'receipt_footer', value: 'Thank you for shopping with us!' },
     { key: 'low_stock_threshold', value: '5' },
     { key: 'loyalty_points_per_dollar', value: '1' },
     { key: 'allow_credit_sales', value: 'true' },
     { key: 'max_credit_limit', value: '500' },
     { key: 'receipt_width', value: '80mm' },
+    { key: 'paper_size', value: '80' },
+    { key: 'auto_print', value: '1' },
+    { key: 'printer_mode', value: 'browser' },
     { key: 'auto_generate_barcode', value: 'true' },
   ];
 
@@ -456,7 +556,7 @@ async function main() {
   await prisma.notification.createMany({
     data: [
       { title: 'Low Stock Alert', message: 'Samsung Galaxy S24 Ultra is running low on stock', type: 'LOW_STOCK', entityId: products[0].id, entityType: 'Product' },
-      { title: 'New Sale', message: 'Sale INV-0030 completed for $899.99', type: 'SALE', entityId: 'sale-id', entityType: 'Sale' },
+      { title: 'New Sale', message: 'Sale 0030 completed for Rs. 899.99', type: 'SALE', entityId: 'sale-id', entityType: 'Sale' },
       { title: 'Purchase Order Received', message: 'PO-0001 has been fully received', type: 'PURCHASE', entityId: 'po-id', entityType: 'PurchaseOrder' },
       { title: 'Low Stock Alert', message: 'Dyson V15 Vacuum is running low on stock', type: 'LOW_STOCK', entityId: products[21].id, entityType: 'Product' },
       { title: 'Expiring Products', message: '3 products are expiring within 30 days', type: 'EXPIRY' },
@@ -476,10 +576,7 @@ async function main() {
   console.log(`  - ${expenseData.length} expenses`);
   console.log(`  - ${settingsData.length} settings`);
   console.log('');
-  console.log('Login credentials:');
-  console.log('  Admin:   admin@pos.com / admin123');
-  console.log('  Cashier: cashier@pos.com / cashier123');
-  console.log('  Manager: manager@pos.com / manager123');
+  console.log('Seed complete. Use the User Management screen (ADMIN) to create/reset accounts and passwords.');
 }
 
 main()

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Edit, Trash2, Shield } from 'lucide-react';
+import { Plus, Edit, Trash2, Shield, CheckCircle2, Ban } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { queryKeys } from '../lib/queryKeys';
@@ -47,6 +47,12 @@ export default function UsersPage() {
     onError: (error: Error & { response?: { data?: { message?: string } } }) => toast.error(error.response?.data?.message || 'Failed to delete user'),
   });
 
+  const toggleActiveMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => api.put(`/users/${id}`, { isActive }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: queryKeys.users.all }); toast.success('User status updated'); },
+    onError: (error: Error & { response?: { data?: { message?: string } } }) => toast.error(error.response?.data?.message || 'Failed to update user status'),
+  });
+
   const resetForm = () => { setForm({ firstName: '', lastName: '', email: '', password: '', role: 'CASHIER' }); setEditing(null); };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -89,7 +95,18 @@ export default function UsersPage() {
     {
       key: 'status',
       header: 'Status',
-      render: (item: User) => <StatusBadge status={item.isActive ? 'active' : 'inactive'} />,
+      render: (item: User) => (
+        <div className="flex items-center gap-2">
+          <StatusBadge status={item.isActive ? 'active' : 'inactive'} />
+          <button
+            onClick={() => toggleActiveMutation.mutate({ id: item.id, isActive: !item.isActive })}
+            className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+          >
+            {item.isActive ? <Ban className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+            {item.isActive ? 'Deactivate' : 'Activate'}
+          </button>
+        </div>
+      ),
     },
     {
       key: 'created',

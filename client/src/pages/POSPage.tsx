@@ -1,61 +1,44 @@
 ﻿import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ShoppingCart, Minus, Plus, Trash2, Search, CreditCard, Banknote,
   Smartphone, Receipt, X, Printer, CheckCircle, ScanBarcode, Clock, Pause,
-  Package, Barcode, Warehouse,
+  Package, Barcode, Warehouse, Star, Pencil, Eye,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { formatCurrency } from '../lib/format';
 import { queryKeys } from '../lib/queryKeys';
 import { useAuthStore } from '../stores/authStore';
+import { useDebounce } from '../lib/hooks';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import { Select } from '../components/ui/Select';
 import { Spinner } from '../components/ui/Spinner';
-import type { Product, Customer, SaleFormData, HeldBill } from '../types';
+import { SaleReceipt } from '../components/receipt/SaleReceipt';
+import { printSaleReceipt } from '../components/receipt/printSaleReceipt';
+import { restoreEscPosPort } from '../components/receipt/escpos';
+import { parseReceiptSettings } from '../components/receipt/receiptSettings';
+import type { SaleReceiptData } from '../components/receipt/receiptTypes';
+import type { Product, SaleFormData, HeldBill } from '../types';
+
+const FAVORITE_SLOTS = 12;
 
 interface CartItem {
   productId: string;
   name: string;
   sku: string;
   price: number;
+  finalPrice: number;
   quantity: number;
   maxStock: number;
 }
 
-interface ReceiptData {
-  business: { name: string; address: string; phone: string };
-  sale: {
-    id: string;
-    invoiceNumber: string;
-    subtotal: number;
-    discountAmount: number;
-    totalAmount: number;
-    paidAmount: number;
-    changeAmount: number;
-    paymentMethod: string;
-    status: string;
-    createdAt: string;
-    customer: { name: string } | null;
-    user: { firstName: string; lastName: string };
-    items: {
-      quantity: number;
-      unitPrice: number;
-      discount: number;
-      totalAmount: number;
-      product: { name: string; unit: string };
-    }[];
-  };
-}
-
 export default function POSPage() {
   const queryClient = useQueryClient();
-  const receiptRef = useRef<HTMLDivElement>(null);
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const isCashier = user?.role === 'CASHIER';
@@ -68,32 +51,135 @@ export default function POSPage() {
   const [showPayment, setShowPayment] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
   const [showHeldBills, setShowHeldBills] = useState(false);
-  const [completedSaleId, setCompletedSaleId] = useState<string | null>(null);
+  const [receiptData, setReceiptData] = useState<SaleReceiptData | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<(string | null)[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('pos-favorite-products') || '[]');
+      if (Array.isArray(parsed)) {
+        return Array.from({ length: FAVORITE_SLOTS }, (_, i) => parsed[i] ?? null);
+      }
+    } catch {
+      // ignore corrupt storage
+    }
+    return Array(FAVORITE_SLOTS).fill(null);
+  });
+  const [editingTile, setEditingTile] = useState<number | null>(null);
+  const [tileSearch, setTileSearch] = useState<string[]>(Array(FAVORITE_SLOTS).fill(''));
+
+  const debouncedSearch = useDebounce(search, 300);
 
   const { data: products, isLoading: productsLoading } = useQuery({
-    queryKey: queryKeys.products.list({ search, isActive: true }),
+    queryKey: queryKeys.products.list({ search: debouncedSearch, isActive: true }),
     queryFn: async () => {
-      const res = await api.get(`/products?search=${search}&isActive=true&limit=50`);
+      const res = await api.get(`/products?search=${encodeURIComponent(debouncedSearch)}&isActive=true&limit=50`);
       return res.data.data as Product[];
     },
   });
 
-  const { data: customers } = useQuery({
-    queryKey: queryKeys.customers.list({}),
+  const { data: allProducts } = useQuery({
+    queryKey: ['products', 'all-active'],
     queryFn: async () => {
-      const res = await api.get('/customers?limit=100');
-      return res.data.data as Customer[];
+      const res = await api.get('/products?isActive=true&limit=100');
+      return res.data.data as Product[];
     },
   });
 
-  const { data: receiptData } = useQuery({
-    queryKey: ['receipt', completedSaleId],
+  const { data: settings } = useQuery({
+    queryKey: queryKeys.settings.all,
     queryFn: async () => {
-      const res = await api.get(`/sales/${completedSaleId}/receipt`);
-      return res.data.data as ReceiptData;
+      const res = await api.get('/settings');
+      return res.data.data as Record<string, string>;
     },
-    enabled: !!completedSaleId && showReceipt,
   });
+  const receiptSettings = parseReceiptSettings(settings);
+
+  const saleLockRef = useRef(false);
+  const printingRef = useRef(false);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+
+  // Reconnect a previously-authorized USB thermal printer in the background so
+  // the fast ESC/POS print path is ready on the first sale after page load.
+  useEffect(() => {
+    restoreEscPosPort();
+  }, []);
+
+  // Focus the amount field as soon as the payment modal opens.
+  useEffect(() => {
+    if (showPayment) {
+      setTimeout(() => amountInputRef.current?.focus(), 50);
+    }
+  }, [showPayment]);
+
+  const pendingAddRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = searchParams.get('add');
+    if (id) {
+      pendingAddRef.current = id;
+      const url = new URL(window.location.href);
+      url.searchParams.delete('add');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!pendingAddRef.current || !allProducts) return;
+    const id = pendingAddRef.current;
+    pendingAddRef.current = null;
+    const product = allProducts.find((p) => p.id === id);
+    if (product) {
+      addToCart(product);
+    } else {
+      toast.error('Product not found');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allProducts]);
+
+  const persistFavorites = (ids: (string | null)[]) => {
+    try {
+      localStorage.setItem('pos-favorite-products', JSON.stringify(ids));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const assignFavorite = (slot: number, product: Product) => {
+    setFavoriteIds((prev) => {
+      const next = [...prev];
+      next[slot] = product.id;
+      persistFavorites(next);
+      return next;
+    });
+    setEditingTile(null);
+    setTileSearch((prev) => {
+      const next = [...prev];
+      next[slot] = '';
+      return next;
+    });
+  };
+
+  const clearFavorite = (slot: number) => {
+    setFavoriteIds((prev) => {
+      const next = [...prev];
+      next[slot] = null;
+      persistFavorites(next);
+      return next;
+    });
+  };
+
+  const favorites = favoriteIds.map((id) => (id ? allProducts?.find((p) => p.id === id) ?? null : null));
+
+  const tileMatches = (slot: number) => {
+    const q = tileSearch[slot].trim().toLowerCase();
+    if (!q) return [];
+    const assigned = new Set(favoriteIds.filter((id): id is string => !!id));
+    return (
+      allProducts?.filter(
+        (p) =>
+          !assigned.has(p.id) &&
+          (p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q))
+      ) ?? []
+    ).slice(0, 6);
+  };
 
   const saleMutation = useMutation({
     mutationFn: async (data: SaleFormData) => {
@@ -101,18 +187,69 @@ export default function POSPage() {
       return res.data;
     },
     onSuccess: (response) => {
-      queryClient.invalidateQueries({ queryKey: ['products', 'list'] });
-      const saleId = response.data.id;
-      setCompletedSaleId(saleId);
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      const sale = response.data;
+      const receipt: SaleReceiptData = {
+        // Prefer the business header from the sale response; fall back to the
+        // settings already cached in this page so the receipt never depends on
+        // extra round trips.
+        business: sale.business || {
+          name: settings?.business_name || 'POS System',
+          address: settings?.business_address || '',
+          phone: settings?.business_phone || '',
+          receiptFooter: settings?.receiptFooter || '',
+          paperSize: settings?.paperSize || String(receiptSettings.paperSize),
+        },
+        sale: {
+          id: sale.id,
+          invoiceNumber: sale.invoiceNumber,
+          subtotal: sale.subtotal,
+          discountAmount: sale.discountAmount,
+          totalAmount: sale.totalAmount,
+          paidAmount: sale.paidAmount,
+          changeAmount: sale.changeAmount,
+          paymentMethod: sale.paymentMethod,
+          status: sale.status,
+          createdAt: sale.createdAt,
+          customer: sale.customer ?? null,
+          user: sale.user,
+          items: (sale.items || []).map((item: any) => ({
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            originalUnitPrice: item.originalUnitPrice,
+            finalUnitPrice: item.finalUnitPrice,
+            discountPerUnit: item.discountPerUnit,
+            totalDiscount: item.totalDiscount,
+            discount: item.discount,
+            totalAmount: item.totalAmount,
+            product: item.product,
+          })),
+        },
+      };
+      setReceiptData(receipt);
       setShowPayment(false);
       setShowReceipt(true);
       toast.success('Sale completed successfully!');
       setCart([]);
       setPaymentMethod('CASH');
       setSelectedCustomer('');
+      // Auto-print on the next tick (after the receipt modal has rendered and
+      // been given a chance to paint). Calling window.print() in the same
+      // synchronous block as the state updates makes Chrome block the main
+      // thread behind the print dialog, which visibly delays the receipt
+      // preview from appearing.
+      if (receiptSettings.autoPrint) {
+        requestAnimationFrame(() => {
+          printSaleReceipt(receipt, receiptSettings);
+        });
+      }
     },
     onError: (error: Error & { response?: { data?: { message?: string } } }) => {
       toast.error(error.response?.data?.message || 'Failed to complete sale');
+    },
+    onSettled: () => {
+      saleLockRef.current = false;
     },
   });
 
@@ -171,10 +308,10 @@ export default function POSPage() {
         toast.error('Insufficient stock');
         return;
       }
-      setCart(
-        cart.map((item) =>
+      setCart((current) =>
+        current.map((item) =>
           item.productId === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+            ? { ...item, quantity: Math.min(item.quantity + 1, product.stockQuantity) }
             : item
         )
       );
@@ -183,25 +320,38 @@ export default function POSPage() {
         toast.error('Product out of stock');
         return;
       }
-      setCart([
-        ...cart,
-        {
-          productId: product.id,
-          name: product.name,
-          sku: product.sku,
-          price: product.sellingPrice,
-          quantity: 1,
-          maxStock: product.stockQuantity,
-        },
-      ]);
+      setCart((current) =>
+        current.some((i) => i.productId === product.id)
+          ? current.map((item) =>
+              item.productId === product.id
+                ? { ...item, quantity: Math.min(item.quantity + 1, product.stockQuantity) }
+                : item
+            )
+          : [
+              ...current,
+              {
+                productId: product.id,
+                name: product.name,
+                sku: product.sku,
+                price: product.sellingPrice,
+                finalPrice: product.sellingPrice,
+                quantity: 1,
+                maxStock: product.stockQuantity,
+              },
+            ]
+      );
     }
+    scrollToCartItem(product.id);
     toast.success(`${product.name} added to cart`);
   };
 
   const handleBarcodeScan = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     const code = barcodeScan.trim();
-    if (!code) return;
+    if (!code) {
+      if (cart.length > 0) handleCheckout();
+      return;
+    }
     try {
       const res = await api.get(`/products?barcode=${code}&isActive=true&limit=1`);
       const found = res.data.data as Product[];
@@ -229,6 +379,14 @@ export default function POSPage() {
     }
   };
 
+  const updateFinalPrice = (productId: string, value: string) => {
+    const item = cart.find((i) => i.productId === productId);
+    if (!item) return;
+    const parsed = parseFloat(value);
+    const finalPrice = isNaN(parsed) ? 0 : Math.min(Math.max(parsed, 0), item.price);
+    setCart(cart.map((i) => (i.productId === productId ? { ...i, finalPrice } : i)));
+  };
+
   const removeFromCart = (productId: string) => {
     setCart(cart.filter((i) => i.productId !== productId));
   };
@@ -251,6 +409,7 @@ export default function POSPage() {
       name: item.name,
       sku: item.sku,
       price: item.unitPrice,
+      finalPrice: item.unitPrice,
       quantity: item.quantity,
       maxStock: 999,
     }));
@@ -262,7 +421,16 @@ export default function POSPage() {
   };
 
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const total = subtotal;
+  const totalDiscount = cart.reduce((sum, item) => sum + (item.price - item.finalPrice) * item.quantity, 0);
+  const total = subtotal - totalDiscount;
+
+  const scrollToCartItem = (productId: string) => {
+    setTimeout(() => {
+      document
+        .querySelector(`[data-cart-item="${productId}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 0);
+  };
 
   useEffect(() => {
     if (paymentMethod === 'CASH') {
@@ -284,6 +452,7 @@ export default function POSPage() {
   };
 
   const handlePayment = () => {
+    if (saleLockRef.current || saleMutation.isPending) return;
     if (amountPaid <= 0) {
       toast.error('Please enter amount received');
       return;
@@ -297,85 +466,73 @@ export default function POSPage() {
       items: cart.map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
-        discount: 0,
+        finalPrice: item.finalPrice,
       })),
       paymentMethod,
       paidAmount: amountPaid,
     };
+    saleLockRef.current = true;
     saleMutation.mutate(saleData);
   };
 
   const handlePrintReceipt = () => {
-    const printWindow = window.open('', '_blank', 'width=400,height=600');
-    if (!printWindow || !receiptRef.current) return;
-    printWindow.document.write(
-      '<html><head><title>Receipt</title>' +
-      '<style>' +
-      'body{font-family:"Courier New",monospace;font-size:12px;margin:10px;width:280px}' +
-      '.center{text-align:center}.bold{font-weight:bold}' +
-      '.line{border-top:1px dashed #000;margin:8px 0}' +
-      'table{width:100%;border-collapse:collapse}' +
-      'th,td{padding:2px 0;text-align:left}' +
-      'th:last-child,td:last-child{text-align:right}' +
-      '</style></head><body>' +
-      receiptRef.current.innerHTML +
-      '</body></html>'
-    );
-    printWindow.document.close();
-    printWindow.print();
+    if (!receiptData || printingRef.current) return;
+    printingRef.current = true;
+    printSaleReceipt(receiptData, receiptSettings);
+    setTimeout(() => {
+      printingRef.current = false;
+    }, 1500);
   };
 
   const closeReceipt = () => {
     setShowReceipt(false);
-    setCompletedSaleId(null);
+    setReceiptData(null);
     setAmountPaid(0);
   };
 
-
-
   return (
-    <div className={`flex ${isCashier ? 'h-screen' : 'h-[calc(100vh-4rem)]'} gap-4`}>
+    <div className={`flex flex-col gap-4 lg:flex-row ${isCashier ? 'h-screen' : 'h-[calc(100vh-7rem)]'}`}>
       {/* Product Grid */}
       <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-        <div className="border-b border-gray-200 p-4 dark:border-gray-700">
+        <div className="space-y-3 border-b border-gray-200 p-4 dark:border-gray-700">
           {isCashier && (
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white font-bold text-sm">POS</div>
-                <span className="text-lg font-bold text-gray-900 dark:text-white">Point of Sale</span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary-600 text-white text-base font-bold shadow-sm">
+                  QB
+                </div>
+                <div>
+                  <p className="text-base font-bold leading-tight text-gray-900 dark:text-white">Point of Sale</p>
+                  <p className="text-[11px] leading-tight text-gray-400">QuickBill Cashier</p>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => navigate('/products')}
-                  className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
-                >
-                  <Package className="h-4 w-4" />
-                  Products
-                </button>
-                <button
-                  onClick={() => navigate('/barcodes')}
-                  className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
-                >
-                  <Barcode className="h-4 w-4" />
-                  Barcodes
-                </button>
-                <button
-                  onClick={() => navigate('/inventory')}
-                  className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
-                >
-                  <Warehouse className="h-4 w-4" />
-                  Inventory
-                </button>
+              <div className="flex items-center gap-1.5">
+                {[
+                  { label: 'Products', path: '/products', icon: <Package className="h-4 w-4" /> },
+                  { label: 'Barcodes', path: '/barcodes', icon: <Barcode className="h-4 w-4" /> },
+                  { label: 'Inventory', path: '/inventory', icon: <Warehouse className="h-4 w-4" /> },
+                ].map((item) => (
+                  <button
+                    key={item.path}
+                    onClick={() => navigate(item.path)}
+                    className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 dark:border-gray-600 dark:text-gray-300 dark:hover:border-primary-600 dark:hover:bg-primary-900/20 dark:hover:text-primary-400"
+                  >
+                    {item.icon}
+                    <span className="hidden sm:inline">{item.label}</span>
+                  </button>
+                ))}
                 <button
                   onClick={logout}
-                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
+                  className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-gray-600 dark:text-gray-300 dark:hover:border-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
                 >
-                  Logout
+                  <X className="h-4 w-4" />
+                  <span className="hidden sm:inline">Logout</span>
                 </button>
               </div>
             </div>
           )}
-          <div className="mb-3 relative">
+
+          <div className="relative">
             <ScanBarcode className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary-500" />
             <input
               ref={barcodeInputRef}
@@ -395,145 +552,312 @@ export default function POSPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search products by name or SKU..."
-              className="w-full rounded-lg border border-gray-300 bg-gray-50 py-2.5 pl-10 pr-4 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+              className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2.5 pl-10 pr-4 text-sm focus:border-primary-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white dark:focus:bg-gray-700"
             />
           </div>
         </div>
+
         <div className="flex-1 overflow-y-auto p-4">
+          {/* Favorites grid */}
+          <div className="mb-5">
+            <div className="mb-2 flex items-center gap-1.5">
+              <Star className="h-4 w-4 text-amber-500" />
+              <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Favorites</h3>
+              <span className="text-[11px] text-gray-400">Tap tile to add · search to assign</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+              {favorites.map((product, slot) => (
+                <div
+                  key={slot}
+                  className="relative rounded-lg border border-gray-200 p-2 transition-colors dark:border-gray-600"
+                >
+                  {product ? (
+                    <>
+                      <button
+                        onClick={() => addToCart(product)}
+                        disabled={product.stockQuantity <= 0}
+                        className="flex w-full flex-col items-center text-center disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <p className="w-full truncate text-xs font-semibold text-gray-900 dark:text-white">
+                          {product.name}
+                        </p>
+                        <p className="mt-1 text-xs font-bold text-primary-600 dark:text-primary-400">
+                          {formatCurrency(product.sellingPrice)}
+                        </p>
+                        <p
+                          className={`mt-0.5 text-[10px] font-medium ${
+                            product.stockQuantity <= product.minStockLevel ? 'text-red-500' : 'text-green-600'
+                          }`}
+                        >
+                          Stock: {product.stockQuantity}
+                        </p>
+                      </button>
+                      <div className="mt-1 flex justify-center gap-1">
+                        <button
+                          onClick={() => {
+                            setEditingTile(slot);
+                            setTileSearch((prev) => {
+                              const next = [...prev];
+                              next[slot] = '';
+                              return next;
+                            });
+                          }}
+                          title="Change product"
+                          className="rounded p-0.5 text-gray-400 hover:text-primary-500"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={() => clearFavorite(slot)}
+                          title="Remove"
+                          className="rounded p-0.5 text-gray-400 hover:text-red-500"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </>
+                  ) : editingTile === slot ? (
+                    <div>
+                      <input
+                        autoFocus
+                        type="text"
+                        value={tileSearch[slot]}
+                        onChange={(e) =>
+                          setTileSearch((prev) => {
+                            const next = [...prev];
+                            next[slot] = e.target.value;
+                            return next;
+                          })
+                        }
+                        onBlur={() => setEditingTile(null)}
+                        placeholder="Search..."
+                        className="w-full rounded border border-primary-300 bg-primary-50 px-1.5 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-primary-700 dark:bg-primary-900/20 dark:text-white dark:placeholder:text-primary-500"
+                      />
+                      <div className="mt-1 max-h-24 overflow-y-auto">
+                        {tileMatches(slot).map((p) => (
+                          <button
+                            key={p.id}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => assignFavorite(slot, p)}
+                            className="flex w-full items-center justify-between gap-1 rounded px-1 py-0.5 text-left text-[11px] hover:bg-primary-50 dark:hover:bg-primary-900/30"
+                          >
+                            <span className="truncate text-gray-900 dark:text-white">{p.name}</span>
+                            <span className="shrink-0 text-primary-600 dark:text-primary-400">
+                              {formatCurrency(p.sellingPrice)}
+                            </span>
+                          </button>
+                        ))}
+                        {tileSearch[slot].trim() !== '' && tileMatches(slot).length === 0 && (
+                          <p className="text-[10px] text-gray-400">No matches</p>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setEditingTile(slot);
+                        setTileSearch((prev) => {
+                          const next = [...prev];
+                          next[slot] = '';
+                          return next;
+                        });
+                      }}
+                      className="flex h-full min-h-[3.5rem] w-full flex-col items-center justify-center rounded text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span className="text-[10px]">Assign</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
           {productsLoading ? (
-            <div className="flex items-center justify-center py-12">
+            <div className="flex items-center justify-center py-16">
               <Spinner />
             </div>
           ) : products && products.length > 0 ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4">
               {products.map((product) => (
-                <button
+                <div
                   key={product.id}
-                  onClick={() => addToCart(product)}
-                  disabled={product.stockQuantity <= 0}
-                  className="flex flex-col items-center rounded-lg border border-gray-200 p-3 text-center transition-all hover:border-primary-300 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:hover:border-primary-600"
+                  className={`group relative rounded-xl border border-gray-200 bg-white p-3 text-center transition-all hover:border-primary-300 hover:shadow-md dark:border-gray-600 dark:bg-gray-800 dark:hover:border-primary-600 ${
+                    product.stockQuantity <= 0 ? 'opacity-60' : ''
+                  }`}
                 >
-                  <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-lg bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400">
-                    <ShoppingCart className="h-6 w-6" />
-                  </div>
-                  <p className="w-full truncate text-xs font-medium text-gray-900 dark:text-white">
-                    {product.name}
-                  </p>
-                  <p className="text-[10px] text-gray-500 dark:text-gray-400">{product.sku}</p>
-                  <p className="mt-1 text-sm font-bold text-primary-600 dark:text-primary-400">
-                    {formatCurrency(product.sellingPrice)}
-                  </p>
-                  <p className={`text-[10px] ${product.stockQuantity <= product.minStockLevel ? 'text-red-500' : 'text-green-500'}`}>
-                    Stock: {product.stockQuantity}
-                  </p>
-                </button>
+                  <button
+                    onClick={() => addToCart(product)}
+                    disabled={product.stockQuantity <= 0}
+                    className="flex w-full flex-col items-center disabled:cursor-not-allowed"
+                    title={`Add ${product.name} to cart`}
+                  >
+                    <span className="mb-2.5 flex h-16 w-16 items-center justify-center overflow-hidden rounded-xl bg-primary-50 dark:bg-primary-900/30">
+                      {product.image ? (
+                        <img src={product.image} alt={product.name} className="h-full w-full object-cover" />
+                      ) : (
+                        <ShoppingCart className="h-6 w-6 text-primary-500 dark:text-primary-400" />
+                      )}
+                    </span>
+                    <span className="line-clamp-2 w-full min-h-[2rem] text-xs font-semibold leading-tight text-gray-900 dark:text-white">
+                      {product.name}
+                    </span>
+                    <span className="mt-1.5 text-sm font-bold text-primary-600 dark:text-primary-400">
+                      {formatCurrency(product.sellingPrice)}
+                    </span>
+                    <span
+                      className={`mt-1.5 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        product.stockQuantity <= product.minStockLevel
+                          ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400'
+                          : 'bg-green-50 text-green-600 dark:bg-green-900/20 dark:text-green-400'
+                      }`}
+                    >
+                      Stock: {product.stockQuantity}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => navigate(`/products/${product.id}`)}
+                    title="View details"
+                    className="absolute right-1.5 top-1.5 rounded-lg bg-white/80 p-1.5 text-gray-400 shadow-sm backdrop-blur transition-colors hover:bg-primary-50 hover:text-primary-600 dark:bg-gray-800/80 dark:hover:bg-gray-700 dark:hover:text-primary-400"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ))}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center py-12 text-gray-400">
-              <ShoppingCart className="mb-2 h-8 w-8" />
-              <p>No products found</p>
+            <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+              <Package className="mb-3 h-10 w-10" />
+              <p className="text-sm font-medium">No products found</p>
+              {search && (
+                <p className="mt-1 text-xs text-gray-400">No match for &quot;{search}&quot; — try a different name or SKU</p>
+              )}
             </div>
           )}
         </div>
       </div>
 
       {/* Cart */}
-      <div className="flex w-96 flex-col rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-        <div className="border-b border-gray-200 p-4 dark:border-gray-700">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-            Current Order ({cart.length} items)
-          </h2>
+      <aside className="flex w-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 lg:w-[24rem] xl:w-[26rem]">
+        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3.5 dark:border-gray-700">
+          <h2 className="text-base font-bold text-gray-900 dark:text-white">Current Order</h2>
+          {cart.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-100 px-2.5 py-0.5 text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
+              {cart.reduce((sum, i) => sum + i.quantity, 0)} item{cart.reduce((sum, i) => sum + i.quantity, 0) !== 1 ? 's' : ''}
+            </span>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 overflow-y-auto p-3">
           {cart.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-gray-400">
-              <ShoppingCart className="mb-2 h-8 w-8" />
+            <div className="flex flex-col items-center justify-center py-14 text-gray-400">
+              <ShoppingCart className="mb-3 h-10 w-10" />
               <p className="text-sm">Cart is empty</p>
+              <p className="mt-1 text-xs text-gray-400">Scan a barcode or tap a product to begin</p>
             </div>
           ) : (
             <div className="space-y-3">
-              {cart.map((item) => (
-                <div
-                  key={item.productId}
-                  className="flex items-center gap-3 rounded-lg border border-gray-100 p-3 dark:border-gray-700"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
-                      {item.name}
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {formatCurrency(item.price)} each
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => updateQuantity(item.productId, item.quantity - 1)}
-                      className="rounded p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-8 text-center text-sm font-medium">{item.quantity}</span>
-                    <button
-                      onClick={() => updateQuantity(item.productId, item.quantity + 1)}
-                      className="rounded p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <p className="w-20 text-right text-sm font-semibold text-gray-900 dark:text-white">
-                    {formatCurrency(item.price * item.quantity)}
-                  </p>
-                  <button
-                    onClick={() => removeFromCart(item.productId)}
-                    className="rounded p-1 text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20"
+              {cart.map((item) => {
+                const discountPerUnit = item.price - item.finalPrice;
+                return (
+                  <div
+                    key={item.productId}
+                    data-cart-item={item.productId}
+                    className="rounded-xl border border-gray-200 p-3 transition-colors hover:border-primary-200 dark:border-gray-700 dark:hover:border-primary-700"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                          {item.name}
+                        </p>
+                        {discountPerUnit > 0 ? (
+                          <p className="mt-0.5 text-xs text-red-500">
+                            {formatCurrency(item.price)} · -{formatCurrency(discountPerUnit)}/unit
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-xs text-gray-400">{formatCurrency(item.price)} each</p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => removeFromCart(item.productId)}
+                        title="Remove"
+                        className="rounded-lg p-1.5 text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="mt-2 flex items-center gap-2">
+                      <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 py-0.5 dark:border-gray-600">
+                        <button
+                          onClick={() => updateQuantity(item.productId, item.quantity - 1)}
+                          className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-7 text-center text-sm font-semibold">{item.quantity}</span>
+                        <button
+                          onClick={() => updateQuantity(item.productId, item.quantity + 1)}
+                          className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={item.price}
+                        value={item.finalPrice}
+                        onChange={(e) => updateFinalPrice(item.productId, e.target.value)}
+                        title="Final price per unit"
+                        className="w-24 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-right text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      />
+                      <span className="ml-auto text-right">
+                        <span className="text-sm font-bold text-gray-900 dark:text-white">
+                          {formatCurrency(item.finalPrice * item.quantity)}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
 
         {/* Totals */}
         <div className="border-t border-gray-200 p-4 dark:border-gray-700">
-          <div className="mb-3">
-            <Select
-              label="Customer"
-              value={selectedCustomer}
-              onChange={(e) => setSelectedCustomer(e.target.value)}
-              options={(customers || []).map((c) => ({ value: c.id, label: c.name }))}
-              placeholder="Walk-in Customer"
-            />
-          </div>
-          <div className="space-y-2 text-sm">
+          <div className="space-y-1.5 text-sm">
             <div className="flex justify-between text-gray-600 dark:text-gray-400">
               <span>Subtotal</span>
-              <span>{formatCurrency(subtotal)}</span>
+              <span className="font-medium">{formatCurrency(subtotal)}</span>
             </div>
-            <div className="border-t border-gray-200 pt-2 dark:border-gray-700">
-              <div className="flex justify-between text-lg font-bold text-gray-900 dark:text-white">
-                <span>Total</span>
-                <span>{formatCurrency(total)}</span>
+            {totalDiscount > 0 && (
+              <div className="flex justify-between text-red-500">
+                <span>Discount</span>
+                <span className="font-medium">-{formatCurrency(totalDiscount)}</span>
               </div>
+            )}
+            <div className="flex items-center justify-between border-t border-gray-200 pt-2 dark:border-gray-700">
+              <span className="text-base font-bold text-gray-900 dark:text-white">Total</span>
+              <span className="text-xl font-bold text-primary-600 dark:text-primary-400">{formatCurrency(total)}</span>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="mt-3 flex gap-2">
             <Button
               onClick={handleHoldBill}
-              className="flex-1"
               variant="outline"
+              className="flex-1"
               disabled={cart.length === 0 || holdBillMutation.isPending}
               icon={<Pause className="h-4 w-4" />}
             >
-              Hold Bill
+              Hold
             </Button>
             <Button
               onClick={() => setShowHeldBills(true)}
-              className="flex-1"
               variant="outline"
+              className="flex-1"
               icon={<Clock className="h-4 w-4" />}
             >
               Held Bills
@@ -546,20 +870,32 @@ export default function POSPage() {
             disabled={cart.length === 0}
             icon={<CreditCard className="h-5 w-5" />}
           >
-            Proceed to Payment
+            Proceed to Payment · {formatCurrency(total)}
           </Button>
         </div>
-      </div>
+      </aside>
 
       {/* Payment Modal */}
       {showPayment && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div className="fixed inset-0 bg-black/50" onClick={() => setShowPayment(false)} />
           <div className="relative mx-4 w-full max-w-md rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800">
-            <h2 className="mb-4 text-xl font-bold text-gray-900 dark:text-white">Payment</h2>
-            <div className="mb-4 rounded-lg bg-gray-50 p-4 dark:bg-gray-700">
-              <p className="text-sm text-gray-500 dark:text-gray-400">Total Amount</p>
-              <p className="text-3xl font-bold text-gray-900 dark:text-white">{formatCurrency(total)}</p>
+            <div className="mb-5 flex items-start justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-gray-900 dark:text-white">Payment</h2>
+                <p className="text-sm text-gray-500 dark:text-gray-400">Confirm the amount to complete the sale</p>
+              </div>
+              <button
+                onClick={() => setShowPayment(false)}
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl bg-primary-50 p-4 dark:bg-primary-900/20">
+              <p className="text-sm text-primary-700 dark:text-primary-400">Total Amount</p>
+              <p className="mt-0.5 text-3xl font-bold text-primary-700 dark:text-primary-400">{formatCurrency(total)}</p>
             </div>
 
             <div className="mb-4">
@@ -591,12 +927,16 @@ export default function POSPage() {
 
             <div className="mb-3">
               <Input
+                ref={amountInputRef}
                 label={paymentMethod === 'CASH' ? 'Amount Received' : 'Amount Paid'}
                 type="number"
                 step="0.01"
                 min="0"
                 value={amountPaid || ''}
                 onChange={(e) => setAmountPaid(parseFloat(e.target.value) || 0)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handlePayment();
+                }}
                 placeholder="0.00"
               />
             </div>
@@ -649,7 +989,6 @@ export default function POSPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           <div className="fixed inset-0 bg-black/50" onClick={closeReceipt} />
           <div className="relative mx-4 flex w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl dark:bg-gray-800">
-            {/* Header */}
             <div className="flex items-center justify-between border-b border-gray-200 p-4 dark:border-gray-700">
               <div className="flex items-center gap-2">
                 <CheckCircle className="h-5 w-5 text-green-500" />
@@ -663,99 +1002,20 @@ export default function POSPage() {
               </button>
             </div>
 
-            {/* Receipt Content */}
             <div className="max-h-[60vh] overflow-y-auto p-4">
               {!receiptData ? (
                 <div className="flex items-center justify-center py-8">
                   <Spinner />
                 </div>
               ) : (
-                <div ref={receiptRef} className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-600 dark:bg-gray-900">
-                  <div className="text-center">
-                    <p className="text-lg font-bold">{receiptData.business.name}</p>
-                    <p className="text-xs text-gray-500">{receiptData.business.address}</p>
-                    <p className="text-xs text-gray-500">Tel: {receiptData.business.phone}</p>
-                  </div>
-
-                  <div className="my-3 border-t border-dashed border-gray-300" />
-
-                  <div className="text-center">
-                    <p className="text-sm font-bold">RECEIPT</p>
-                    <p className="text-xs text-gray-500">{receiptData.sale.invoiceNumber}</p>
-                    <p className="text-xs text-gray-500">
-                      {new Date(receiptData.sale.createdAt).toLocaleString()}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      Cashier: {receiptData.sale.user.firstName} {receiptData.sale.user.lastName}
-                    </p>
-                  </div>
-
-                  <div className="my-3 border-t border-dashed border-gray-300" />
-
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-gray-200">
-                        <th className="pb-1 text-left">Item</th>
-                        <th className="pb-1 text-center">Qty</th>
-                        <th className="pb-1 text-right">Price</th>
-                        <th className="pb-1 text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {receiptData.sale.items.map((item, idx) => (
-                        <tr key={idx} className="border-b border-gray-100">
-                          <td className="py-1">{item.product.name}</td>
-                          <td className="py-1 text-center">{item.quantity}</td>
-                          <td className="py-1 text-right">{formatCurrency(item.unitPrice)}</td>
-                          <td className="py-1 text-right">{formatCurrency(item.totalAmount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <div className="my-3 border-t border-dashed border-gray-300" />
-
-                  <div className="space-y-1 text-xs">
-                    <div className="flex justify-between">
-                      <span>Subtotal</span>
-                      <span>{formatCurrency(receiptData.sale.subtotal)}</span>
-                    </div>
-                    {receiptData.sale.discountAmount > 0 && (
-                      <div className="flex justify-between text-red-500">
-                        <span>Discount</span>
-                        <span>-{formatCurrency(receiptData.sale.discountAmount)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between border-t border-gray-200 pt-1 text-sm font-bold">
-                      <span>TOTAL</span>
-                      <span>{formatCurrency(receiptData.sale.totalAmount)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Paid ({receiptData.sale.paymentMethod})</span>
-                      <span>{formatCurrency(receiptData.sale.paidAmount)}</span>
-                    </div>
-                    {receiptData.sale.changeAmount > 0 && (
-                      <div className="flex justify-between font-bold">
-                        <span>Change</span>
-                        <span>{formatCurrency(receiptData.sale.changeAmount)}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="my-3 border-t border-dashed border-gray-300" />
-
-                  <p className="text-center text-xs text-gray-500">Thank you for your purchase!</p>
+                <div className="flex justify-center rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-600">
+                  <SaleReceipt data={receiptData} />
                 </div>
               )}
             </div>
 
-            {/* Actions */}
             <div className="flex gap-3 border-t border-gray-200 p-4 dark:border-gray-700">
-              <Button
-                variant="outline"
-                onClick={closeReceipt}
-                className="flex-1"
-              >
+              <Button variant="outline" onClick={closeReceipt} className="flex-1">
                 Close
               </Button>
               <Button
@@ -813,7 +1073,7 @@ export default function POSPage() {
                           </p>
                         </div>
                         <p className="text-sm font-bold text-gray-900 dark:text-white">
-                          Rs. ${bill.totalAmount.toFixed(2)}
+                          Rs. {bill.totalAmount.toFixed(2)}
                         </p>
                       </div>
 

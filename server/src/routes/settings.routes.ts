@@ -5,6 +5,7 @@ import { authenticate, AuthRequest } from '../middleware/auth';
 import { authorize } from '../middleware/rbac';
 import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
+import { txn } from '../utils/txn';
 
 const router = Router();
 router.use(authenticate);
@@ -15,7 +16,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
     const settingsMap = settings.reduce((acc, s) => ({ ...acc, [s.key]: s.value }), {} as Record<string, string>);
     res.json({ data: settingsMap });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch settings', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch settings' });
   }
 });
 
@@ -27,7 +28,7 @@ router.put('/', authorize('ADMIN'), async (req: AuthRequest, res: Response) => {
       throw createError(400, 'Settings object is required');
     }
 
-    const updated = await prisma.$transaction(async (tx) => {
+    const updated = await txn(async (tx) => {
       const results: Record<string, string> = {};
 
       for (const [key, value] of Object.entries(settings)) {
@@ -45,7 +46,7 @@ router.put('/', authorize('ADMIN'), async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Settings updated', data: updated });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to update settings', error: error.message });
+    res.status(500).json({ message: 'Failed to update settings' });
   }
 });
 

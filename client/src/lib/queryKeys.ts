@@ -36,7 +36,9 @@ export const queryKeys = {
   },
   inventory: {
     movements: (filters?: Record<string, unknown>) => ['inventory', 'movements', filters] as const,
+    summary: ['inventory', 'summary'] as const,
     audit: ['inventory', 'audit'] as const,
+    damaged: (filters?: Record<string, unknown>) => ['inventory', 'damaged', filters] as const,
   },
   expenses: {
     all: ['expenses'] as const,

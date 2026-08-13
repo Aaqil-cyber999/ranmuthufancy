@@ -6,6 +6,8 @@ import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagination';
 import { generateInvoiceNumber } from '../utils/invoice';
+import { withUniqueRetry } from '../utils/retry';
+import { txn } from '../utils/txn';
 
 const router = Router();
 router.use(authenticate);
@@ -20,6 +22,7 @@ router.get('/daily-summary', async (req: AuthRequest, res: Response) => {
     const [summary] = await prisma.$queryRaw<any>`
       SELECT
         COUNT(*) as "totalTransactions",
+        COALESCE(SUM("subtotal"), 0) as "grossSales",
         COALESCE(SUM("totalAmount"), 0) as "totalSales",
         COALESCE(SUM("discountAmount"), 0) as "totalDiscount",
         COALESCE(SUM("paidAmount"), 0) as "totalCollected",
@@ -56,7 +59,7 @@ router.get('/daily-summary', async (req: AuthRequest, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch daily summary', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch daily summary' });
   }
 });
 
@@ -97,7 +100,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: sales, pagination: getPaginationMeta(total, page, limit) });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch sales', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch sales' });
   }
 });
 
@@ -125,7 +128,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: sale });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch sale', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch sale' });
   }
 });
 
@@ -153,13 +156,15 @@ router.get('/:id/receipt', async (req: AuthRequest, res: Response) => {
           name: settingsMap.business_name || 'POS System',
           address: settingsMap.business_address || '',
           phone: settingsMap.business_phone || '',
+          receiptFooter: settingsMap.receiptFooter || '',
+          paperSize: settingsMap.paperSize || '80',
         },
         sale,
       },
     });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to generate receipt', error: error.message });
+    res.status(500).json({ message: 'Failed to generate receipt' });
   }
 });
 
@@ -169,66 +174,72 @@ router.post(
     body('items').isArray({ min: 1 }).withMessage('At least one item is required'),
     body('items.*.productId').notEmpty().withMessage('Product ID is required'),
     body('items.*.quantity').isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
+    body('items.*.finalPrice').optional().isFloat({ min: 0 }).withMessage('Final price must be non-negative'),
     body('paymentMethod').isIn(['CASH', 'CARD', 'BANK_TRANSFER', 'MOBILE_PAYMENT', 'CREDIT']).withMessage('Valid payment method required'),
   ],
   validate,
   async (req: AuthRequest, res: Response) => {
-    const startTime = Date.now();
     try {
       const {
         customerId, items, subtotal, discountAmount: reqDiscountAmount,
-        totalAmount: reqTotalAmount, paidAmount, changeAmount, paymentMethod, notes,
+        totalAmount: reqTotalAmount, paidAmount, paymentMethod, notes,
       } = req.body;
 
-      // Parallelize product fetch and invoice generation (saves ~300ms)
-      const t0 = Date.now();
       const productIds = items.map((i: any) => i.productId);
-      const [products, invoiceNumber] = await Promise.all([
+      // Fetch everything the response needs in a single parallel batch (one
+      // round trip) so the customer info and business header never become
+      // serial queries after the transaction commits.
+      const [products, invoiceNumber, customer, settingsList] = await Promise.all([
         prisma.product.findMany({ where: { id: { in: productIds }, isActive: true } }),
         generateInvoiceNumber(),
+        customerId
+          ? prisma.customer.findUnique({
+              where: { id: customerId },
+              select: { id: true, name: true, phone: true },
+            })
+          : Promise.resolve(null),
+        prisma.settings.findMany(),
       ]);
+      const settingsMap = settingsList.reduce((acc, s) => ({ ...acc, [s.key]: s.value }), {} as Record<string, string>);
       const productMap = new Map(products.map(p => [p.id, p]));
-      console.log(`[TIMING] Fetch + invoice: ${Date.now() - t0}ms`);
 
-      // Validate stock and compute line items in memory
+      // Validate products exist and compute line items in memory (pricing snapshot).
       const saleItemsData: any[] = [];
-      const stockMovementsData: any[] = [];
       let computedSubtotal = 0;
       let computedDiscountAmount = 0;
 
       for (const item of items) {
         const product = productMap.get(item.productId);
         if (!product) throw createError(404, `Product with ID ${item.productId} not found or inactive`);
-        if (product.stockQuantity < item.quantity) {
-          throw createError(400, `Insufficient stock for ${product.name}. Available: ${product.stockQuantity}, Requested: ${item.quantity}`);
+
+        const originalUnitPrice = product.sellingPrice;
+        let finalUnitPrice = item.finalPrice !== undefined && item.finalPrice !== null ? Number(item.finalPrice) : originalUnitPrice;
+        if (finalUnitPrice > originalUnitPrice) {
+          throw createError(400, `Final price for ${product.name} cannot exceed original price (${originalUnitPrice})`);
+        }
+        if (finalUnitPrice < 0) {
+          throw createError(400, `Final price for ${product.name} cannot be negative`);
         }
 
-        const itemDiscount = item.discount || 0;
-        const itemTotal = (product.sellingPrice * item.quantity) - itemDiscount;
+        const discountPerUnit = originalUnitPrice - finalUnitPrice;
+        const totalDiscount = discountPerUnit * item.quantity;
+        const itemTotal = finalUnitPrice * item.quantity;
 
-        computedSubtotal += product.sellingPrice * item.quantity;
-        computedDiscountAmount += itemDiscount;
+        computedSubtotal += originalUnitPrice * item.quantity;
+        computedDiscountAmount += totalDiscount;
 
         saleItemsData.push({
           productId: product.id,
           quantity: item.quantity,
-          unitPrice: product.sellingPrice,
+          unitPrice: finalUnitPrice,
+          originalUnitPrice,
+          finalUnitPrice,
+          discountPerUnit,
+          totalDiscount,
           costPrice: product.costPrice,
-          discount: itemDiscount,
+          discount: totalDiscount,
           totalAmount: itemTotal,
         });
-
-        stockMovementsData.push({
-          productId: product.id,
-          type: 'SALE',
-          quantity: -item.quantity,
-        });
-      }
-
-      // Set reference for all stock movements
-      for (const sm of stockMovementsData) {
-        sm.reference = invoiceNumber;
-        sm.notes = `Sale - ${invoiceNumber}`;
       }
 
       // Compute final amounts
@@ -236,73 +247,99 @@ router.post(
       const finalDiscountAmount = reqDiscountAmount || computedDiscountAmount;
       const finalTotalAmount = reqTotalAmount || (finalSubtotal - finalDiscountAmount);
       const finalPaidAmount = paidAmount || finalTotalAmount;
-      const finalChangeAmount = changeAmount || Math.max(0, finalPaidAmount - finalTotalAmount);
+      const finalChangeAmount = Math.max(0, finalPaidAmount - finalTotalAmount);
 
-      // Execute transaction
-      const t2 = Date.now();
-      const sale = await prisma.$transaction(async (tx) => {
-        // Combine stock update + movement in one raw SQL call (saves 1 round trip)
-        const itemsJson = JSON.stringify(items.map((i: any) => ({
-          product_id: i.productId,
-          qty: i.quantity,
-        })));
-        await tx.$queryRawUnsafe(`
-          WITH stock_data AS (
-            SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(product_id text, qty int)
-          ),
-          updated AS (
-            UPDATE "Product" p SET "stockQuantity" = p."stockQuantity" - s.qty, "updatedAt" = NOW()
-            FROM stock_data s WHERE p."id" = s.product_id
-          )
-          INSERT INTO "public"."StockMovement" ("id", "productId", "type", "quantity", "reference", "notes", "createdAt")
-          SELECT gen_random_uuid()::text, s.product_id, 'SALE'::"public"."StockMovementType", -s.qty, $2::text, 'Sale - ' || $2::text, NOW()
-          FROM stock_data s
-        `, itemsJson, invoiceNumber);
+      const sale = await withUniqueRetry(async () => {
+        return txn(async (tx) => {
+          // ==== CONCURRENCY GUARD ====
+          // Atomically decrement stock only if the row still has enough quantity and is active.
+          // The WHERE clause makes the database (not application code) decide who gets the stock.
+          // Under two concurrent sales of the same last item, exactly one UPDATE matches the
+          // guard and succeeds; the other matches zero rows and the sale is rolled back.
+          // Quantities are aggregated per product: a duplicated line in the same cart must
+          // decrement stock by the combined quantity (Postgres UPDATE...FROM updates each row once).
+          const qtyByProduct = new Map<string, number>();
+          for (const item of items) {
+            qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.quantity);
+          }
+          const stockJson = JSON.stringify(
+            [...qtyByProduct.entries()].map(([productId, qty]) => ({ product_id: productId, qty }))
+          );
 
-        // Create sale with nested items + payments (select only id - saves 1 round trip)
-        const createdSale = await tx.sale.create({
-          data: {
-            invoiceNumber,
-            customerId: customerId || null,
-            userId: req.user!.id,
-            subtotal: finalSubtotal,
-            discountAmount: finalDiscountAmount,
-            totalAmount: finalTotalAmount,
-            paidAmount: finalPaidAmount,
-            changeAmount: finalChangeAmount,
-            paymentMethod,
-            paymentStatus: finalPaidAmount >= finalTotalAmount ? 'PAID' : 'PARTIALLY_PAID',
-            status: 'COMPLETED',
-            notes,
-            items: { create: saleItemsData },
-            payments: {
-              create: {
-                amount: finalPaidAmount,
-                method: paymentMethod,
-                reference: req.body.paymentReference,
+          // Atomically decrement stock AND write the audit movement in a single
+          // statement (one round trip instead of two). Products that do not have
+          // enough stock simply do not match the UPDATE guard and are rolled back.
+          const updated: { productId: string }[] = await tx.$queryRaw`
+            WITH updated AS (
+              UPDATE "Product" p
+              SET "stockQuantity" = p."stockQuantity" - s.qty, "updatedAt" = NOW()
+              FROM (SELECT * FROM jsonb_to_recordset(${stockJson}::jsonb) AS x(product_id text, qty int)) s
+              WHERE p."id" = s.product_id
+                AND p."isActive" = true
+                AND p."stockQuantity" >= s.qty
+              RETURNING p."id" AS "productId", (p."stockQuantity" + s.qty) AS "prevQuantity", p."stockQuantity" AS "newQuantity", s.qty AS "qty"
+            )
+            INSERT INTO "StockMovement" ("id", "productId", "type", "quantity", "prevQuantity", "newQuantity", "reference", "notes", "createdAt")
+            SELECT gen_random_uuid(), u."productId", 'SALE', -u."qty", u."prevQuantity", u."newQuantity", ${invoiceNumber}, ${`Sale - ${invoiceNumber}`}, NOW()
+            FROM updated u
+            RETURNING "productId"
+          `;
+
+          const updatedIds = new Set(updated.map((r) => r.productId));
+          const failed = [...qtyByProduct.entries()].find(([productId]) => !updatedIds.has(productId));
+          if (failed) {
+            const product = productMap.get(failed[0]);
+            throw createError(
+              400,
+              `Insufficient stock for ${product?.name || failed[0]}. ` +
+                `Available: ${product?.stockQuantity ?? 0}, Requested: ${failed[1]}`
+            );
+          }
+
+          // Create sale with nested items + payments
+          const createdSale = await tx.sale.create({
+            data: {
+              invoiceNumber,
+              customerId: customerId || null,
+              userId: req.user!.id,
+              subtotal: finalSubtotal,
+              discountAmount: finalDiscountAmount,
+              totalAmount: finalTotalAmount,
+              paidAmount: finalPaidAmount,
+              changeAmount: finalChangeAmount,
+              paymentMethod,
+              paymentStatus: finalPaidAmount >= finalTotalAmount ? 'PAID' : 'PARTIALLY_PAID',
+              status: 'COMPLETED',
+              notes,
+              // createMany batches all line items into a single INSERT instead
+              // of one INSERT per item (N round trips -> 1 inside the txn).
+              items: { createMany: { data: saleItemsData } },
+              payments: {
+                create: {
+                  amount: finalPaidAmount,
+                  method: paymentMethod,
+                  reference: req.body.paymentReference,
+                },
               },
             },
-          },
-          select: { id: true, createdAt: true },
-        });
-
-        // Combined customer update
-        if (customerId) {
-          const points = Math.floor(finalTotalAmount);
-          const updateData: any = { loyaltyPoints: { increment: points } };
-          if (paymentMethod === 'CREDIT') {
-            updateData.creditBalance = { increment: finalTotalAmount };
-          }
-          await tx.customer.update({
-            where: { id: customerId },
-            data: updateData,
+            select: { id: true, createdAt: true },
           });
-        }
 
-        return createdSale;
+          if (customerId) {
+            const points = Math.floor(finalTotalAmount);
+            const updateData: any = { loyaltyPoints: { increment: points } };
+            if (paymentMethod === 'CREDIT') {
+              updateData.creditBalance = { increment: finalTotalAmount };
+            }
+            await tx.customer.update({
+              where: { id: customerId },
+              data: updateData,
+            });
+          }
+
+          return createdSale;
+        });
       });
-      const t3 = Date.now();
-      console.log(`[TIMING] Transaction: ${t3 - t2}ms`);
 
       // Activity log outside transaction (fire and forget)
       prisma.activityLog.create({
@@ -315,7 +352,6 @@ router.post(
         },
       }).catch(() => {});
 
-      // Construct response from pre-computed data (no DB round trips)
       const responseSale = {
         id: sale.id,
         invoiceNumber,
@@ -339,7 +375,9 @@ router.post(
         return {
           ...itemData,
           saleId: sale.id,
-          product: product ? { id: product.id, name: product.name, sku: product.sku } : null,
+          product: product
+            ? { id: product.id, name: product.name, sku: product.sku, unit: product.unit }
+            : null,
         };
       });
 
@@ -351,111 +389,34 @@ router.post(
         createdAt: sale.createdAt,
       }];
 
-      console.log(`[TIMING] Total POST /sales (${items.length} items): ${Date.now() - startTime}ms`);
+      // Reuse the customer fetched up front (already resolved in parallel with
+      // products and the invoice number), so the response needs no extra query.
+      const customerInfo = customer;
+
+      const business = {
+        name: settingsMap.business_name || 'POS System',
+        address: settingsMap.business_address || '',
+        phone: settingsMap.business_phone || '',
+        receiptFooter: settingsMap.receiptFooter || '',
+        paperSize: settingsMap.paperSize || '80',
+      };
 
       res.status(201).json({
         message: 'Sale created successfully',
-        data: { ...responseSale, items: enrichedItems, payments: responsePayments },
+        data: {
+          ...responseSale,
+          items: enrichedItems,
+          payments: responsePayments,
+          customer: customerInfo,
+          user: { firstName: req.user!.firstName, lastName: req.user!.lastName },
+          business,
+        },
       });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to create sale', error: error.message });
+      res.status(500).json({ message: 'Failed to create sale' });
     }
   }
 );
-
-router.post('/:id/return', async (req: AuthRequest, res: Response) => {
-  try {
-    const { items, reason } = req.body;
-
-    const sale = await prisma.sale.findUnique({
-      where: { id: req.params.id },
-      include: { items: true },
-    });
-    if (!sale) throw createError(404, 'Sale not found');
-    if (sale.status === 'RETURNED') throw createError(400, 'Sale already fully returned');
-    if (sale.status !== 'COMPLETED') throw createError(400, 'Can only return completed sales');
-
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      throw createError(400, 'Return items are required');
-    }
-
-    const result = await prisma.$transaction(async (tx) => {
-      let totalReturnAmount = 0;
-      const returnItemsData = [];
-
-      for (const item of items) {
-        const saleItem = sale.items.find((si) => si.productId === item.productId);
-        if (!saleItem) throw createError(404, `Product ${item.productId} not found in sale`);
-
-        if (item.quantity > saleItem.quantity) {
-          throw createError(400, `Return quantity exceeds sold quantity for product`);
-        }
-
-        const itemReturnTotal = saleItem.unitPrice * item.quantity;
-        totalReturnAmount += itemReturnTotal;
-
-        returnItemsData.push({
-          productId: item.productId,
-          quantity: item.quantity,
-          unitPrice: saleItem.unitPrice,
-          totalAmount: itemReturnTotal,
-        });
-
-        // Restore stock
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stockQuantity: { increment: item.quantity } },
-        });
-
-        // Create stock movement
-        await tx.stockMovement.create({
-          data: {
-            productId: item.productId,
-            type: 'RETURN',
-            quantity: item.quantity,
-            reference: sale.invoiceNumber,
-            notes: `Return for ${sale.invoiceNumber} - ${reason || 'No reason'}`,
-          },
-        });
-      }
-
-      const returnRecord = await tx.return.create({
-        data: {
-          saleId: sale.id,
-          reason,
-          totalAmount: totalReturnAmount,
-          status: 'COMPLETED',
-          items: { create: returnItemsData },
-        },
-        include: {
-          items: { include: { product: { select: { id: true, name: true } } } },
-        },
-      });
-
-      // Check if all items are returned
-      const totalSoldQty = sale.items.reduce((sum, i) => sum + i.quantity, 0);
-      const totalReturnedQty = items.reduce((sum: number, i: any) => sum + i.quantity, 0);
-
-      const newStatus = totalReturnedQty >= totalSoldQty ? 'RETURNED' : 'PARTIALLY_RETURNED';
-      const newPaymentStatus = totalReturnedQty >= totalSoldQty ? 'REFUNDED' : 'PARTIALLY_PAID';
-
-      await tx.sale.update({
-        where: { id: sale.id },
-        data: {
-          status: newStatus as any,
-          paymentStatus: newPaymentStatus as any,
-        },
-      });
-
-      return returnRecord;
-    });
-
-    res.status(201).json({ message: 'Return processed successfully', data: result });
-  } catch (error: any) {
-    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to process return', error: error.message });
-  }
-});
 
 export default router;

@@ -14,6 +14,7 @@ const pageTitles: Record<string, string> = {
   '/categories': 'Categories',
   '/brands': 'Brands',
   '/inventory': 'Inventory',
+  '/inventory/damaged': 'Damaged Products',
   '/suppliers': 'Suppliers',
   '/customers': 'Customers',
   '/purchases': 'Purchases',
@@ -67,11 +68,12 @@ export function Header() {
     if (path.startsWith('/products/')) return 'Product Details';
     if (path.startsWith('/sales/')) return 'Sale Details';
     if (path.startsWith('/purchases/')) return 'Purchase Details';
-    return 'POS System';
+    return 'QuickBill';
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-gray-200 bg-white px-4 dark:border-gray-700 dark:bg-gray-800">
+    <header className="relative sticky top-0 z-20 flex h-16 items-center justify-between border-b border-gray-200 bg-white px-4 dark:border-gray-700 dark:bg-gray-800">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-primary-500 via-sky-400 to-primary-600" />
       <div className="flex items-center gap-4">
         <button
           onClick={toggleSidebar}
@@ -170,7 +172,7 @@ export function Header() {
             }}
             className="flex items-center gap-2 rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700"
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-100 text-primary-600 text-sm font-medium dark:bg-primary-900/30 dark:text-primary-400">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary-400 to-primary-600 text-white text-sm font-medium shadow-sm shadow-primary-600/30 dark:from-primary-500 dark:to-primary-700">
               {(user?.firstName || 'U').charAt(0).toUpperCase()}
             </div>
           </button>

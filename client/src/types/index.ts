@@ -93,6 +93,10 @@ export interface SaleItem {
   product?: Product;
   quantity: number;
   unitPrice: number;
+  originalUnitPrice: number;
+  finalUnitPrice: number;
+  discountPerUnit: number;
+  totalDiscount: number;
   discount: number;
   subtotal: number;
 }
@@ -124,27 +128,40 @@ export interface ReturnItem {
   product?: Product;
   quantity: number;
   unitPrice: number;
-  reason: string;
-  subtotal: number;
+  originalPrice: number;
+  discountPerUnit: number;
+  totalDiscount: number;
+  refundAmount: number;
+  totalAmount: number;
+  reason?: string;
+  restock: boolean;
 }
 
 export interface Return {
   id: string;
   returnNumber: string;
-  saleId: string;
+  saleId?: string;
   sale?: Sale;
-  customerId?: string;
-  customer?: Customer;
   userId: string;
   user?: User;
   items: ReturnItem[];
   totalAmount: number;
   refundMethod: string;
   status: string;
-  reason: string;
+  isManual: boolean;
+  reason?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SearchableSaleItem extends SaleItem {
+  alreadyReturned: number;
+  availableToReturn: number;
+}
+
+export interface SearchableSale extends Sale {
+  items: SearchableSaleItem[];
 }
 
 export interface PurchaseItem {
@@ -340,7 +357,7 @@ export interface SaleFormData {
   items: {
     productId: string;
     quantity: number;
-    discount: number;
+    finalPrice?: number;
   }[];
   paymentMethod: string;
   paidAmount: number;
@@ -360,11 +377,12 @@ export interface PurchaseFormData {
 }
 
 export interface ReturnFormData {
-  saleId: string;
+  saleId?: string;
   items: {
     productId: string;
     quantity: number;
-    reason: string;
+    reason?: string;
+    restock: boolean;
   }[];
   refundMethod: string;
   notes?: string;

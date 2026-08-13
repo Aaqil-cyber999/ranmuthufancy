@@ -2,12 +2,18 @@ import { Router, Response } from 'express';
 import { body } from 'express-validator';
 import prisma from '../config/database';
 import { authenticate, AuthRequest } from '../middleware/auth';
+import { authorize } from '../middleware/rbac';
 import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, buildSearchWhere, PaginationQuery } from '../utils/pagination';
 
 const router = Router();
 router.use(authenticate);
+// Read-only for CASHIER; all mutations require a privileged role.
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'OPTIONS') return authorize('ADMIN', 'STORE_MANAGER')(req, res, next);
+  return next();
+});
 
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
@@ -30,7 +36,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
 
     res.json({ data: suppliers, pagination: getPaginationMeta(total, page, limit) });
   } catch (error: any) {
-    res.status(500).json({ message: 'Failed to fetch suppliers', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch suppliers' });
   }
 });
 
@@ -56,7 +62,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ data: supplier });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to fetch supplier', error: error.message });
+    res.status(500).json({ message: 'Failed to fetch supplier' });
   }
 });
 
@@ -72,7 +78,7 @@ router.post(
       });
       res.status(201).json({ message: 'Supplier created successfully', data: supplier });
     } catch (error: any) {
-      res.status(500).json({ message: 'Failed to create supplier', error: error.message });
+      res.status(500).json({ message: 'Failed to create supplier' });
     }
   }
 );
@@ -103,7 +109,7 @@ router.put(
       res.json({ message: 'Supplier updated successfully', data: updated });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: 'Failed to update supplier', error: error.message });
+      res.status(500).json({ message: 'Failed to update supplier' });
     }
   }
 );
@@ -120,7 +126,7 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     res.json({ message: 'Supplier deactivated successfully' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to delete supplier', error: error.message });
+    res.status(500).json({ message: 'Failed to delete supplier' });
   }
 });
 
