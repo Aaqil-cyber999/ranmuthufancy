@@ -187,8 +187,6 @@ export default function POSPage() {
       return res.data;
     },
     onSuccess: (response) => {
-      queryClient.invalidateQueries({ queryKey: ['products'] });
-      queryClient.invalidateQueries({ queryKey: ['inventory'] });
       const sale = response.data;
       const receipt: SaleReceiptData = {
         // Prefer the business header from the sale response; fall back to the
@@ -234,15 +232,25 @@ export default function POSPage() {
       setCart([]);
       setPaymentMethod('CASH');
       setSelectedCustomer('');
-      // Auto-print on the next tick (after the receipt modal has rendered and
-      // been given a chance to paint). Calling window.print() in the same
-      // synchronous block as the state updates makes Chrome block the main
-      // thread behind the print dialog, which visibly delays the receipt
-      // preview from appearing.
+
+      // Refresh the product grid and inventory AFTER the receipt modal has had
+      // a chance to paint. These refetches re-render the whole tile grid, so
+      // running them in the same tick as the state updates would compete with
+      // (and visibly delay) the receipt preview's first paint.
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: ['products'] });
+        queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      }, 0);
+
+      // Auto-print only after the receipt preview has painted. Calling
+      // window.print() in the same synchronous block as the state updates (or
+      // even one animation frame earlier, which fires before the paint) makes
+      // Chrome block the main thread behind the print dialog, which visibly
+      // delays the receipt preview from appearing.
       if (receiptSettings.autoPrint) {
-        requestAnimationFrame(() => {
+        setTimeout(() => {
           printSaleReceipt(receipt, receiptSettings);
-        });
+        }, 250);
       }
     },
     onError: (error: Error & { response?: { data?: { message?: string } } }) => {
@@ -743,7 +751,7 @@ export default function POSPage() {
           <h2 className="text-base font-bold text-gray-900 dark:text-white">Current Order</h2>
           {cart.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary-100 px-2.5 py-0.5 text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-              {cart.reduce((sum, i) => sum + i.quantity, 0)} item{cart.reduce((sum, i) => sum + i.quantity, 0) !== 1 ? 's' : ''}
+              {cart.length} item{cart.length !== 1 ? 's' : ''}
             </span>
           )}
         </div>

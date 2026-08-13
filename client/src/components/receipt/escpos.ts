@@ -135,7 +135,7 @@ export function buildSaleReceiptBytes(data: SaleReceiptData): Uint8Array {
       cols
     ));
   }
-  out.push(...line(`Number of Items: ${sale.items.reduce((sum, i) => sum + i.quantity, 0)}`));
+  out.push(...line(`No of items: ${sale.items.length}`));
   out.push(...divider(cols));
 
   out.push(...twoCol('Subtotal', fmt(sale.subtotal), cols));

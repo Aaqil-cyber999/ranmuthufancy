@@ -72,7 +72,7 @@ export function SaleReceipt({ data }: { data: SaleReceiptData }) {
 
       <div>
         <span>
-          Number of Items: <span style={boldStyle}>{sale.items.reduce((sum, item) => sum + item.quantity, 0)}</span>
+          No of items: <span style={boldStyle}>{sale.items.length}</span>
         </span>
       </div>
 
