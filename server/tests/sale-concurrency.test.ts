@@ -37,6 +37,23 @@ describe('sale concurrency and stock integrity', () => {
     expect(losing.body.message).toContain('Insufficient stock');
   });
 
+  it('two concurrent sales with enough stock both succeed (invoice numbers do not collide)', async () => {
+    const token = await getToken('CASHIER');
+    const product = await createProduct({ stockQuantity: 10, sellingPrice: 10 }, 'both-succeed');
+
+    const [a, b] = await Promise.all([
+      sell(token, [{ productId: product.id, quantity: 1, finalPrice: 10 }]),
+      sell(token, [{ productId: product.id, quantity: 1, finalPrice: 10 }]),
+    ]);
+
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    expect(a.body.data.invoiceNumber).not.toBe(b.body.data.invoiceNumber);
+
+    const after = await prisma.product.findUnique({ where: { id: product.id } });
+    expect(after?.stockQuantity).toBe(8);
+  });
+
   it('a multi-item sale rolls back atomically if any item lacks stock', async () => {
     const token = await getToken('CASHIER');
     const inStock = await createProduct({ stockQuantity: 5, sellingPrice: 10 }, 'atomic-a');

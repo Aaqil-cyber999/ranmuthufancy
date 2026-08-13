@@ -350,6 +350,7 @@ export default function POSPage() {
       );
     }
     scrollToCartItem(product.id);
+    focusPriceInput(product.id);
     toast.success(`${product.name} added to cart`);
   };
 
@@ -437,6 +438,14 @@ export default function POSPage() {
       document
         .querySelector(`[data-cart-item="${productId}"]`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 0);
+  };
+
+  const focusPriceInput = (productId: string) => {
+    setTimeout(() => {
+      const input = document.querySelector<HTMLInputElement>(`[data-price-input="${productId}"]`);
+      input?.focus();
+      input?.select();
     }, 0);
   };
 
@@ -819,6 +828,7 @@ export default function POSPage() {
                         value={item.finalPrice}
                         onChange={(e) => updateFinalPrice(item.productId, e.target.value)}
                         title="Final price per unit"
+                        data-price-input={item.productId}
                         className="w-24 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-right text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                       />
                       <span className="ml-auto text-right">

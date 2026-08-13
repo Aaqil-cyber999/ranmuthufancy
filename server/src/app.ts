@@ -26,7 +26,20 @@ const app = express();
 
 app.set('trust proxy', 1);
 
-app.use(helmet());
+// HSTS is disabled: the server is served over plain HTTP on the LAN, and
+// advertising Strict-Transport-Security without TLS can hard-pin clients to
+// https:// and cause ERR_SSL_PROTOCOL_ERROR blank pages (http->https upgrade).
+app.use(helmet({
+  hsts: false,
+  contentSecurityPolicy: {
+    directives: {
+      // Remove the default 'upgrade-insecure-requests' directive: on a plain-HTTP
+      // LAN server it rewrites http:// asset URLs to https:// and causes
+      // ERR_SSL_PROTOCOL_ERROR blank pages. The rest of helmet's CSP stays.
+      'upgrade-insecure-requests': null,
+    },
+  },
+}));
 
 app.use(cors({
   // Explicit allow-list only. In production the SPA is served by this server,

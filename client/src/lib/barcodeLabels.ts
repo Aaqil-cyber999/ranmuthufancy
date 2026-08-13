@@ -87,10 +87,10 @@ export function buildBarcodeLabelHtml(
       const svg = renderLabelSvg(item.barcode, barcodeHeight, barcodeFontPx);
       labelsHtml += `
         <div class="label" style="width:${labelSize.width}mm; height:${labelSize.height}mm; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; border:1px dashed #ccc; padding:${paddingMm}mm; margin:${marginMm}mm; box-sizing:border-box; page-break-inside:avoid;">
-          <div class="name">${item.productName}</div>
+          <div class="brand">RANMUTHU FANCY</div>
           ${svg ? `<div class="barcode">${svg}</div>` : ''}
           ${item.price ? `<div class="price">${item.price}</div>` : ''}
-          <div class="sku">${item.sku}</div>
+          <div class="name">${item.productName}</div>
         </div>
       `;
     }
@@ -116,11 +116,11 @@ export function buildBarcodeLabelHtml(
         body { font-family: Arial, Helvetica, sans-serif; padding: 5mm; background: #fff; }
         .label-container { display: ${isSheet ? 'flex' : 'block'}; flex-wrap: wrap; gap: 0; }
         .label { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; }
-        .name { font-size: ${nameFontPx}px; font-weight: bold; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; margin-bottom: 1mm; }
+        .brand { font-size: ${nameFontPx}px; font-weight: bold; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; margin-bottom: 1mm; }
         .barcode { margin: 0 auto; max-width: 96%; }
         .barcode svg { display: block; max-width: 100%; height: auto; }
         .price { font-size: ${priceFontPx}px; font-weight: bold; margin-top: 0.5mm; }
-        .sku { font-size: ${skuFontPx}px; color: #333; margin-top: 0.5mm; letter-spacing: 0.2px; }
+        .name { font-size: ${skuFontPx}px; color: #333; margin-top: 0.5mm; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; letter-spacing: 0.2px; }
         @media print {
           body { padding: 0; margin: 0; }
           .no-print { display: none !important; }

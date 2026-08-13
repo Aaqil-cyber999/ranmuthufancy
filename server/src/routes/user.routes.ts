@@ -7,6 +7,7 @@ import { authorize } from '../middleware/rbac';
 import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, buildSearchWhere, PaginationQuery } from '../utils/pagination';
+import { txn } from '../utils/txn';
 
 const router = Router();
 router.use(authenticate);
@@ -145,18 +146,25 @@ router.delete('/:id', async (req: AuthRequest, res: Response) => {
     if (!user) throw createError(404, 'User not found');
 
     if (user.id === req.user!.id) {
-      throw createError(400, 'Cannot deactivate yourself');
+      throw createError(400, 'Cannot delete yourself');
     }
 
-    await prisma.user.update({
-      where: { id: req.params.id },
-      data: { isActive: false },
+    // Permanent delete: remove the user together with all records that
+    // reference them (sales, returns, held bills, activity logs, refresh
+    // tokens) so no orphaned FK rows remain.
+    await txn(async (tx) => {
+      await tx.refreshToken.deleteMany({ where: { userId: user.id } });
+      await tx.activityLog.deleteMany({ where: { userId: user.id } });
+      await tx.heldBill.deleteMany({ where: { userId: user.id } });
+      await tx.return.deleteMany({ where: { userId: user.id } });
+      await tx.sale.deleteMany({ where: { userId: user.id } });
+      await tx.user.delete({ where: { id: user.id } });
     });
 
-    res.json({ message: 'User deactivated' });
+    res.json({ message: 'User deleted permanently' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to deactivate user' });
+    res.status(500).json({ message: 'Failed to delete user' });
   }
 });
 

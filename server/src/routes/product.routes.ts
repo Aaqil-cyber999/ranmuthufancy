@@ -8,6 +8,7 @@ import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, buildSearchWhere, PaginationQuery } from '../utils/pagination';
 import { generateBarcodeString, generateBarcodeBuffer } from '../utils/barcode';
 import { txn } from '../utils/txn';
+import { realtimeHub } from '../realtime/hub';
 
 const router = Router();
 router.use(authenticate);
@@ -208,6 +209,8 @@ router.post(
         },
       });
 
+      realtimeHub.broadcast({ type: 'product', productIds: [product.id] });
+
       res.status(201).json({ message: 'Product created successfully', data: product });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -275,6 +278,8 @@ router.put(
         },
       });
 
+      realtimeHub.broadcast({ type: 'product', productIds: [product.id] });
+
       res.json({ message: 'Product updated successfully', data: product });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -288,9 +293,16 @@ router.delete('/:id', authorize('ADMIN', 'STORE_MANAGER'), async (req: AuthReque
     const product = await prisma.product.findUnique({ where: { id: req.params.id } });
     if (!product) throw createError(404, 'Product not found');
 
-    await prisma.product.update({
-      where: { id: req.params.id },
-      data: { isArchived: true, isActive: false },
+    // Permanent delete: remove the product together with all records that
+    // reference it (sales, purchases, returns, stock movements, held bills)
+    // so no orphaned FK rows remain.
+    await txn(async (tx) => {
+      await tx.stockMovement.deleteMany({ where: { productId: product.id } });
+      await tx.saleItem.deleteMany({ where: { productId: product.id } });
+      await tx.returnItem.deleteMany({ where: { productId: product.id } });
+      await tx.purchaseItem.deleteMany({ where: { productId: product.id } });
+      await tx.heldBillItem.deleteMany({ where: { productId: product.id } });
+      await tx.product.delete({ where: { id: product.id } });
     });
 
     await prisma.activityLog.create({
@@ -299,14 +311,16 @@ router.delete('/:id', authorize('ADMIN', 'STORE_MANAGER'), async (req: AuthReque
         action: 'DELETE',
         entity: 'Product',
         entityId: req.params.id,
-        details: `Archived product: ${product.name}`,
+        details: `Deleted product: ${product.name}`,
       },
     });
 
-    res.json({ message: 'Product archived successfully' });
+    realtimeHub.broadcast({ type: 'product', productIds: [req.params.id] });
+
+    res.json({ message: 'Product deleted permanently' });
   } catch (error: any) {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-    res.status(500).json({ message: 'Failed to archive product' });
+    res.status(500).json({ message: 'Failed to delete product' });
   }
 });
 
@@ -340,6 +354,8 @@ router.post('/:id/duplicate', authorize('ADMIN', 'STORE_MANAGER'), async (req: A
         brand: { select: { id: true, name: true } },
       },
     });
+
+    realtimeHub.broadcast({ type: 'product', productIds: [duplicate.id, original.id] });
 
     res.status(201).json({ message: 'Product duplicated successfully', data: duplicate });
   } catch (error: any) {
@@ -401,6 +417,8 @@ router.post('/bulk-import', authorize('ADMIN', 'STORE_MANAGER'), async (req: Aut
 
       return { created, errors };
     });
+
+    realtimeHub.broadcast({ type: 'product', productIds: results.created.map((p: any) => p.id) });
 
     res.status(201).json({
       message: `Imported ${results.created.length} products`,

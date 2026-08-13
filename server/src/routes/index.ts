@@ -15,6 +15,7 @@ import notificationRoutes from './notification.routes';
 import userRoutes from './user.routes';
 import settingsRoutes from './settings.routes';
 import heldBillRoutes from './heldBill.routes';
+import realtimeRoutes from '../realtime/routes';
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use('/notifications', notificationRoutes);
 router.use('/users', userRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/held-bills', heldBillRoutes);
+router.use('/realtime', realtimeRoutes);
 
 export default router;

@@ -54,10 +54,10 @@ function BarcodeSVG({ value, productName, price, sku }: { value: string; product
   }, [value]);
   return (
     <div className="flex flex-col items-center rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-600 dark:bg-gray-800">
-      {productName && <div className="mb-1 text-sm font-bold text-gray-900 dark:text-white">{productName}</div>}
+      {productName && <div className="mb-1 text-sm font-bold text-gray-900 dark:text-white">RANMUTHU FANCY</div>}
       <svg ref={svgRef} className="h-auto max-w-full" />
       {price !== undefined && price > 0 && <div className="mt-1 text-lg font-bold text-primary-600">Rs. {price.toFixed(2)}</div>}
-      {sku && <div className="text-xs text-gray-400">{sku}</div>}
+      {productName && <div className="text-xs text-gray-400">{productName}</div>}
     </div>
   );
 }

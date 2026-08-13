@@ -8,6 +8,7 @@ import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagination';
 import { EXPIRING_DAYS_THRESHOLD } from '../config/constants';
 import { txn } from '../utils/txn';
+import { realtimeHub } from '../realtime/hub';
 
 const router = Router();
 router.use(authenticate);
@@ -199,6 +200,8 @@ router.post(
         return movement;
       });
 
+      realtimeHub.broadcast({ type: 'inventory', productIds: [productId] });
+
       res.json({ message: 'Stock adjusted successfully', data: result });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -256,6 +259,8 @@ router.post(
 
         return outMovement;
       });
+
+      realtimeHub.broadcast({ type: 'inventory', productIds: [productId] });
 
       res.json({ message: 'Transfer recorded', data: result });
     } catch (error: any) {
@@ -433,6 +438,8 @@ router.put(
         });
       });
 
+      realtimeHub.broadcast({ type: 'inventory', productIds: [movement.productId] });
+
       res.json({ message: 'Damaged record updated', data: result });
     } catch (error: any) {
       if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
@@ -462,6 +469,8 @@ router.delete('/damaged/:id', authorize('ADMIN', 'STORE_MANAGER'), async (req: A
       await tx.stockMovement.delete({ where: { id: movement.id } });
       return { id: movement.id, prevQuantity: updated[0]?.prevQuantity ?? null, newQuantity: updated[0]?.newQuantity ?? null };
     });
+
+    realtimeHub.broadcast({ type: 'inventory', productIds: [movement.productId] });
 
     res.json({ message: 'Damaged record deleted and stock restored', data: result });
   } catch (error: any) {

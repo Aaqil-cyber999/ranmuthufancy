@@ -7,6 +7,7 @@ import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagination';
 import { withUniqueRetry } from '../utils/retry';
 import { txn } from '../utils/txn';
+import { realtimeHub } from '../realtime/hub';
 
 const router = Router();
 router.use(authenticate);
@@ -356,6 +357,9 @@ router.post(
           return returnRecord;
         });
       });
+
+      const productIds = items.map((i: any) => i.productId);
+      realtimeHub.broadcast({ type: 'return', saleId: saleId || null, productIds });
 
       res.status(201).json({ message: 'Return processed successfully', data: result });
     } catch (error: any) {

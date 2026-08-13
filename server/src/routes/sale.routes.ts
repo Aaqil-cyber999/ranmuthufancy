@@ -8,6 +8,7 @@ import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagi
 import { generateInvoiceNumber } from '../utils/invoice';
 import { withUniqueRetry } from '../utils/retry';
 import { txn } from '../utils/txn';
+import { realtimeHub } from '../realtime/hub';
 
 const router = Router();
 router.use(authenticate);
@@ -188,10 +189,12 @@ router.post(
       const productIds = items.map((i: any) => i.productId);
       // Fetch everything the response needs in a single parallel batch (one
       // round trip) so the customer info and business header never become
-      // serial queries after the transaction commits.
-      const [products, invoiceNumber, customer, settingsList] = await Promise.all([
+      // serial queries after the transaction commits. The invoice number is
+      // intentionally NOT generated here: it is derived from a count of today's
+      // sales, so it is generated inside the retried transaction below where a
+      // collision is retried with a fresh number.
+      const [products, customer, settingsList] = await Promise.all([
         prisma.product.findMany({ where: { id: { in: productIds }, isActive: true } }),
-        generateInvoiceNumber(),
         customerId
           ? prisma.customer.findUnique({
               where: { id: customerId },
@@ -249,8 +252,15 @@ router.post(
       const finalPaidAmount = paidAmount || finalTotalAmount;
       const finalChangeAmount = Math.max(0, finalPaidAmount - finalTotalAmount);
 
-      const sale = await withUniqueRetry(async () => {
+      const { sale, invoiceNumber } = await withUniqueRetry(async () => {
         return txn(async (tx) => {
+          // Generate the invoice number inside the retried transaction. The
+          // number is derived from a count of today's sales, so two concurrent
+          // sales can read the same count and collide on the unique
+          // invoiceNumber. Regenerating on each retry gives the loser a fresh
+          // number instead of re-failing on the same stale one.
+          const invoiceNumber = await generateInvoiceNumber();
+
           // ==== CONCURRENCY GUARD ====
           // Atomically decrement stock only if the row still has enough quantity and is active.
           // The WHERE clause makes the database (not application code) decide who gets the stock.
@@ -296,34 +306,74 @@ router.post(
             );
           }
 
-          // Create sale with nested items + payments
-          const createdSale = await tx.sale.create({
-            data: {
-              invoiceNumber,
-              customerId: customerId || null,
-              userId: req.user!.id,
-              subtotal: finalSubtotal,
-              discountAmount: finalDiscountAmount,
-              totalAmount: finalTotalAmount,
-              paidAmount: finalPaidAmount,
-              changeAmount: finalChangeAmount,
-              paymentMethod,
-              paymentStatus: finalPaidAmount >= finalTotalAmount ? 'PAID' : 'PARTIALLY_PAID',
-              status: 'COMPLETED',
-              notes,
-              // createMany batches all line items into a single INSERT instead
-              // of one INSERT per item (N round trips -> 1 inside the txn).
-              items: { createMany: { data: saleItemsData } },
-              payments: {
-                create: {
-                  amount: finalPaidAmount,
-                  method: paymentMethod,
-                  reference: req.body.paymentReference,
-                },
-              },
-            },
-            select: { id: true, createdAt: true },
-          });
+          // Create sale + line items + payment in ONE statement instead of
+          // three separate Prisma inserts (Sale INSERT + SaleItem INSERT +
+          // Payment INSERT) plus a read-back SELECT. The DB is a remote
+          // Supabase pooler (~130ms per round trip), so merging statements
+          // removes ~3 round trips from the transaction while keeping it fully
+          // atomic: if any of the three inserts fails, all are rolled back.
+          const itemsJson = JSON.stringify(
+            saleItemsData.map((d) => ({
+              product_id: d.productId,
+              quantity: d.quantity,
+              unit_price: d.unitPrice,
+              original_unit_price: d.originalUnitPrice,
+              final_unit_price: d.finalUnitPrice,
+              discount_per_unit: d.discountPerUnit,
+              total_discount: d.totalDiscount,
+              cost_price: d.costPrice,
+              discount: d.discount,
+              total_amount: d.totalAmount,
+            }))
+          );
+
+          const saleRows: { id: string; createdAt: Date }[] = await tx.$queryRaw`
+            WITH new_sale AS (
+              INSERT INTO "Sale" (
+                "id", "invoiceNumber", "customerId", "userId", "subtotal",
+                "discountAmount", "totalAmount", "paidAmount", "changeAmount",
+                "paymentMethod", "paymentStatus", "status", "notes", "createdAt", "updatedAt"
+              )
+              VALUES (
+                gen_random_uuid()::text, ${invoiceNumber}, ${customerId || null}, ${req.user!.id},
+                ${finalSubtotal}, ${finalDiscountAmount}, ${finalTotalAmount}, ${finalPaidAmount},
+                ${finalChangeAmount}, ${paymentMethod}::"PaymentMethod",
+                ${finalPaidAmount >= finalTotalAmount ? 'PAID' : 'PARTIALLY_PAID'}::"PaymentStatus",
+                'COMPLETED'::"OrderStatus", ${notes || null}, NOW(), NOW()
+              )
+              RETURNING "id", "createdAt"
+            ),
+            new_items AS (
+              INSERT INTO "SaleItem" (
+                "id", "saleId", "productId", "quantity", "returnedQty", "unitPrice",
+                "originalUnitPrice", "finalUnitPrice", "discountPerUnit", "totalDiscount",
+                "discountReason", "costPrice", "discount", "totalAmount"
+              )
+              SELECT
+                gen_random_uuid()::text, ns."id", x."product_id", x."quantity", 0,
+                x."unit_price", x."original_unit_price", x."final_unit_price",
+                x."discount_per_unit", x."total_discount", NULL,
+                x."cost_price", x."discount", x."total_amount"
+              FROM jsonb_to_recordset(${itemsJson}::jsonb) AS x(
+                product_id text, quantity int, unit_price float8, original_unit_price float8,
+                final_unit_price float8, discount_per_unit float8, total_discount float8,
+                cost_price float8, discount float8, total_amount float8
+              )
+              CROSS JOIN new_sale ns
+              RETURNING 1
+            ),
+            new_payment AS (
+              INSERT INTO "Payment" ("id", "saleId", "amount", "method", "reference", "createdAt")
+              SELECT
+                gen_random_uuid()::text, ns."id", ${finalPaidAmount},
+                ${paymentMethod}::"PaymentMethod", ${req.body.paymentReference || null}, ns."createdAt"
+              FROM new_sale ns
+              RETURNING 1
+            )
+            SELECT "id", "createdAt" FROM new_sale
+          `;
+
+          const createdSale = saleRows[0];
 
           if (customerId) {
             const points = Math.floor(finalTotalAmount);
@@ -337,7 +387,7 @@ router.post(
             });
           }
 
-          return createdSale;
+          return { sale: createdSale, invoiceNumber };
         });
       });
 
@@ -400,6 +450,10 @@ router.post(
         receiptFooter: settingsMap.receiptFooter || '',
         paperSize: settingsMap.paperSize || '80',
       };
+
+      // Real-time: notify other POS clients that a sale completed (and which
+      // products' stock moved). Clients re-fetch through the authenticated API.
+      realtimeHub.broadcast({ type: 'sale', saleId: sale.id, productIds });
 
       res.status(201).json({
         message: 'Sale created successfully',

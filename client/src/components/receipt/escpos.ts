@@ -190,8 +190,8 @@ export function buildBarcodeLabelBytes(data: BarcodeLabelData): Uint8Array {
   const out: number[] = [...init];
   out.push(...alignCenter);
 
-  const name = data.productName.length > 24 ? data.productName.slice(0, 23) + '~' : data.productName;
-  out.push(...line(name, { center: true, bold: true }));
+  const brand = 'RANMUTHU FANCY';
+  out.push(...line(brand, { center: true, bold: true }));
 
   if (data.price) out.push(...line(data.price, { center: true, bold: true }));
 
@@ -206,7 +206,8 @@ export function buildBarcodeLabelBytes(data: BarcodeLabelData): Uint8Array {
   out.push(0x00);                  // NUL terminator for GS k data
   out.push(0x0a);                  // advance past the barcode
 
-  if (data.sku) out.push(...line(data.sku, { center: true }));
+  const name = data.productName.length > 24 ? data.productName.slice(0, 23) + '~' : data.productName;
+  out.push(...line(name, { center: true }));
 
   // Feed roughly the label height so the next label starts at the gap, then a
   // partial cut (ignored by printers without a cutter).

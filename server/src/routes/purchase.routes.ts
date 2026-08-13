@@ -8,6 +8,7 @@ import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, PaginationQuery } from '../utils/pagination';
 import { generateOrderNumber } from '../utils/invoice';
 import { txn } from '../utils/txn';
+import { realtimeHub } from '../realtime/hub';
 
 const router = Router();
 router.use(authenticate);
@@ -248,6 +249,12 @@ router.put('/:id/receive', async (req: AuthRequest, res: Response) => {
 
       return updated;
     });
+
+    realtimeHub.broadcast({
+      type: 'inventory',
+      productIds: order.items.map((i: any) => i.productId),
+    });
+    realtimeHub.broadcast({ type: 'purchase', purchaseOrderId: order.id });
 
     res.json({ message: 'Stock received successfully', data: result });
   } catch (error: any) {

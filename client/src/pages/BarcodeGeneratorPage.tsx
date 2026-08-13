@@ -401,7 +401,7 @@ function BarcodePreview({ item }: { item: BarcodeItem }) {
   return (
     <div className="flex flex-col items-center rounded border border-gray-200 bg-white p-2 dark:border-gray-600 dark:bg-gray-800">
       <div className="max-w-full truncate px-1 text-center text-[10px] font-bold text-gray-900 dark:text-white">
-        {item.productName}
+        RANMUTHU FANCY
       </div>
       <svg ref={svgRef} className="h-auto max-w-full" />
       {item.price && (
@@ -409,6 +409,9 @@ function BarcodePreview({ item }: { item: BarcodeItem }) {
           Rs. {parseFloat(item.price).toFixed(2)}
         </div>
       )}
+      <div className="max-w-full truncate px-1 text-center text-[10px] text-gray-500 dark:text-gray-400">
+        {item.productName}
+      </div>
     </div>
   );
 }
