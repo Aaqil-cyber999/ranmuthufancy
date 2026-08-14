@@ -17,6 +17,7 @@ import { Input } from '../components/ui/Input';
 import { Spinner } from '../components/ui/Spinner';
 import { SaleReceipt } from '../components/receipt/SaleReceipt';
 import { printSaleReceipt } from '../components/receipt/printSaleReceipt';
+import { printSaleReceiptQz } from '../components/receipt/qzPrint';
 import { restoreEscPosPort } from '../components/receipt/escpos';
 import { parseReceiptSettings } from '../components/receipt/receiptSettings';
 import type { SaleReceiptData } from '../components/receipt/receiptTypes';
@@ -499,6 +500,21 @@ export default function POSPage() {
     setTimeout(() => {
       printingRef.current = false;
     }, 1500);
+  };
+
+  const handlePrintQz = async () => {
+    if (!receiptData || printingRef.current) return;
+    printingRef.current = true;
+    try {
+      const ok = await printSaleReceiptQz(receiptData, receiptSettings.printerName);
+      if (ok) {
+        toast.success('Receipt sent to printer');
+      } else {
+        toast.error('QZ Tray print failed. Make sure QZ Tray is running.');
+      }
+    } finally {
+      printingRef.current = false;
+    }
   };
 
   const closeReceipt = () => {
@@ -1033,9 +1049,6 @@ export default function POSPage() {
             </div>
 
             <div className="flex gap-3 border-t border-gray-200 p-4 dark:border-gray-700">
-              <Button variant="outline" onClick={closeReceipt} className="flex-1">
-                Close
-              </Button>
               <Button
                 onClick={handlePrintReceipt}
                 className="flex-1"
@@ -1043,6 +1056,13 @@ export default function POSPage() {
                 disabled={!receiptData}
               >
                 Print Receipt
+              </Button>
+              <Button
+                onClick={handlePrintQz}
+                className="flex-1"
+                disabled={!receiptData}
+              >
+                Print QZ
               </Button>
             </div>
           </div>

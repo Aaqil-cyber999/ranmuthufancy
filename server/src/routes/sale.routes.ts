@@ -190,9 +190,9 @@ router.post(
       // Fetch everything the response needs in a single parallel batch (one
       // round trip) so the customer info and business header never become
       // serial queries after the transaction commits. The invoice number is
-      // intentionally NOT generated here: it is derived from a count of today's
-      // sales, so it is generated inside the retried transaction below where a
-      // collision is retried with a fresh number.
+      // intentionally NOT generated here: it is derived from the highest number
+      // issued today, so it is generated inside the retried transaction below
+      // where a collision is retried with a fresh number.
       const [products, customer, settingsList] = await Promise.all([
         prisma.product.findMany({ where: { id: { in: productIds }, isActive: true } }),
         customerId
@@ -255,8 +255,8 @@ router.post(
       const { sale, invoiceNumber } = await withUniqueRetry(async () => {
         return txn(async (tx) => {
           // Generate the invoice number inside the retried transaction. The
-          // number is derived from a count of today's sales, so two concurrent
-          // sales can read the same count and collide on the unique
+          // number is derived from the highest number issued today (MAX+1), so
+          // two concurrent sales can read the same MAX and collide on the unique
           // invoiceNumber. Regenerating on each retry gives the loser a fresh
           // number instead of re-failing on the same stale one.
           const invoiceNumber = await generateInvoiceNumber();
