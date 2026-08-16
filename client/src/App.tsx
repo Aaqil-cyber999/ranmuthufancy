@@ -87,14 +87,7 @@ function App() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="settings"
-            element={
-              <ProtectedRoute adminOnly>
-                <SettingsPage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="settings" element={<SettingsPage />} />
           <Route path="barcodes" element={<BarcodeGeneratorPage />} />
           <Route path="zakat" element={<CashierGuard><ZakatPage /></CashierGuard>} />
         </Route>

@@ -13,7 +13,7 @@ import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import { errorHandler } from './middleware/errorHandler';
 import { logger, requestLogger } from './utils/logger';
-import { validateEnv, getAllowedOrigins, isTest } from './config/env';
+import { validateEnv, isTest } from './config/env';
 
 validateEnv();
 
@@ -31,26 +31,36 @@ app.set('trust proxy', 1);
 // https:// and cause ERR_SSL_PROTOCOL_ERROR blank pages (http->https upgrade).
 app.use(helmet({
   hsts: false,
-  contentSecurityPolicy: {
-    directives: {
-      // Remove the default 'upgrade-insecure-requests' directive: on a plain-HTTP
-      // LAN server it rewrites http:// asset URLs to https:// and causes
-      // ERR_SSL_PROTOCOL_ERROR blank pages. The rest of helmet's CSP stays.
-      'upgrade-insecure-requests': null,
-    },
-  },
+  contentSecurityPolicy: false,
 }));
 
+app.use((req, res, next) => {
+  res.setHeader(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "font-src 'self' https: data:",
+      "form-action 'self'",
+      "frame-ancestors 'self'",
+      "img-src 'self' data:",
+      "object-src 'none'",
+      "script-src 'self'",
+      "script-src-attr 'none'",
+      "style-src 'self' https: 'unsafe-inline'",
+      "connect-src 'self'",
+    ].join('; ')
+  );
+  next();
+});
+
 app.use(cors({
-  // Explicit allow-list only. In production the SPA is served by this server,
-  // so the browser talks to the API same-origin; CORS_ORIGINS must still be
-  // configured explicitly (the server refuses to boot in production without it).
-  origin(origin, callback) {
-    const allowed = getAllowedOrigins();
-    if (!origin) return callback(null, false);
-    if (allowed.includes(origin)) return callback(null, true);
-    return callback(null, false);
-  },
+  // Reflect the request's Origin. The SPA is served on port 3000 and calls the
+  // API on port 5000, so the browser Origin differs from the API host by port
+  // (and, on the LAN, by the server's IP). Auth uses Authorization: Bearer
+  // headers, not cookies, so reflecting any Origin is safe for this LAN POS and
+  // keeps it working no matter what IP the server has.
+  origin: true,
   credentials: true,
 }));
 

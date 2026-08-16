@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Edit, Trash2 } from 'lucide-react';
+import { Plus, Edit, Trash2, Package } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { queryKeys } from '../lib/queryKeys';
@@ -11,15 +12,28 @@ import { Input } from '../components/ui/Input';
 import { Textarea } from '../components/ui/Textarea';
 import { DataTable } from '../components/ui/DataTable';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import type { Category } from '../types';
+import { Spinner } from '../components/ui/Spinner';
+import { formatCurrency } from '../lib/format';
+import type { Category, Product } from '../types';
 
 export default function CategoriesPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [deletingCategory, setDeletingCategory] = useState<Category | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
+
+  const { data: categoryProducts, isLoading: productsLoading } = useQuery({
+    queryKey: ['categories', selectedCategory?.id, 'products'],
+    queryFn: async () => {
+      const res = await api.get(`/products?categoryId=${selectedCategory?.id}&limit=100`);
+      return res.data.data as Product[];
+    },
+    enabled: !!selectedCategory,
+  });
 
   const { data, isLoading } = useQuery({
     queryKey: queryKeys.categories.all,
@@ -82,6 +96,16 @@ export default function CategoriesPage() {
       ),
     },
     { key: 'description', header: 'Description', render: (item: Category) => <span className="text-gray-600 dark:text-gray-400">{item.description || '-'}</span> },
+    {
+      key: 'products',
+      header: 'Products',
+      render: (item: Category) => (
+        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+          <Package className="h-3 w-3" />
+          {item._count?.products ?? 0}
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -105,6 +129,7 @@ export default function CategoriesPage() {
           searchPlaceholder="Search categories..."
           searchKeys={['name']}
           keyExtractor={(item) => String(item.id)}
+          onRowClick={(item) => setSelectedCategory(item as Category)}
           emptyMessage="No categories found"
           actions={[
             { label: 'Edit', icon: <Edit className="h-4 w-4" />, onClick: (item) => { setEditingCategory(item as unknown as Category); setName(String(item.name)); setDescription(String(item.description || '')); setShowModal(true); } },
@@ -124,6 +149,38 @@ export default function CategoriesPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal isOpen={!!selectedCategory} onClose={() => setSelectedCategory(null)} title={`Products in "${selectedCategory?.name ?? ''}"`} size="lg">
+        {productsLoading ? (
+          <div className="flex justify-center py-12"><Spinner /></div>
+        ) : !categoryProducts?.length ? (
+          <div className="py-12 text-center">
+            <Package className="mx-auto mb-3 h-10 w-10 text-gray-400" />
+            <p className="text-gray-600 dark:text-gray-400">No products in this category yet.</p>
+          </div>
+        ) : (
+          <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+            {categoryProducts.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => { setSelectedCategory(null); navigate(`/products?edit=${p.id}`); }}
+                className="flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 p-3 text-left transition-colors hover:border-primary-300 hover:bg-gray-50 dark:border-gray-600 dark:hover:border-primary-600 dark:hover:bg-gray-700"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-gray-900 dark:text-white">{p.name}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {p.sku} · {p.barcode}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-sm font-bold text-gray-900 dark:text-white">{formatCurrency(p.sellingPrice)}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">Stock: {p.stockQuantity}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </Modal>
 
       <ConfirmDialog

@@ -1,10 +1,10 @@
-﻿import { useState, useEffect, useRef } from 'react';
+﻿import { useState, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ShoppingCart, Minus, Plus, Trash2, Search, CreditCard, Banknote,
   Smartphone, Receipt, X, Printer, CheckCircle, ScanBarcode, Clock, Pause,
-  Package, Barcode, Warehouse, Star, Pencil, Eye,
+  Package, Barcode, Warehouse, Star, Pencil, Eye, Settings,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
@@ -17,7 +17,7 @@ import { Input } from '../components/ui/Input';
 import { Spinner } from '../components/ui/Spinner';
 import { SaleReceipt } from '../components/receipt/SaleReceipt';
 import { printSaleReceipt } from '../components/receipt/printSaleReceipt';
-import { printSaleReceiptQz } from '../components/receipt/qzPrint';
+import { printReceipt } from '../components/receipt/printReceipt';
 import { restoreEscPosPort } from '../components/receipt/escpos';
 import { parseReceiptSettings } from '../components/receipt/receiptSettings';
 import type { SaleReceiptData } from '../components/receipt/receiptTypes';
@@ -38,6 +38,28 @@ interface CartItem {
 export default function POSPage() {
   const queryClient = useQueryClient();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const [cartWidth, setCartWidth] = useState(544);
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = cartWidth;
+    const layout = layoutRef.current;
+    const maxW = layout ? layout.clientWidth * 0.72 : window.innerWidth * 0.72;
+    const onMove = (ev: PointerEvent) => {
+      setCartWidth(Math.min(maxW, Math.max(320, startW + (startX - ev.clientX))));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
@@ -97,6 +119,7 @@ export default function POSPage() {
   const saleLockRef = useRef(false);
   const printingRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const lastAddedProductIdRef = useRef<string | null>(null);
 
   // Reconnect a previously-authorized USB thermal printer in the background so
   // the fast ESC/POS print path is ready on the first sale after page load.
@@ -329,6 +352,12 @@ export default function POSPage() {
         toast.error('Product out of stock');
         return;
       }
+      // Apply the product's default discount rate (%) automatically so the
+      // line is added to the order already discounted. The cashier can still
+      // fine-tune the per-unit final price in the cart afterwards.
+      const price = product.sellingPrice;
+      const rate = Math.min(Math.max(product.discountRate || 0, 0), 100);
+      const finalPrice = rate > 0 ? Math.round(price * (1 - rate / 100) * 100) / 100 : price;
       setCart((current) =>
         current.some((i) => i.productId === product.id)
           ? current.map((item) =>
@@ -342,8 +371,8 @@ export default function POSPage() {
                 productId: product.id,
                 name: product.name,
                 sku: product.sku,
-                price: product.sellingPrice,
-                finalPrice: product.sellingPrice,
+                price,
+                finalPrice,
                 quantity: 1,
                 maxStock: product.stockQuantity,
               },
@@ -351,6 +380,7 @@ export default function POSPage() {
       );
     }
     scrollToCartItem(product.id);
+    lastAddedProductIdRef.current = product.id;
     focusPriceInput(product.id);
     toast.success(`${product.name} added to cart`);
   };
@@ -374,7 +404,7 @@ export default function POSPage() {
       toast.error('Failed to scan barcode');
     }
     setBarcodeScan('');
-    barcodeInputRef.current?.focus();
+    setTimeout(() => barcodeInputRef.current?.focus(), 60);
   };
 
   const updateQuantity = (productId: string, quantity: number) => {
@@ -451,6 +481,36 @@ export default function POSPage() {
   };
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (key === 'q') {
+        const scanner = barcodeInputRef.current;
+        if (document.activeElement === scanner && scanner && !scanner.value) {
+          e.preventDefault();
+          const lastId = lastAddedProductIdRef.current;
+          const targetId =
+            lastId && cart.some((i) => i.productId === lastId)
+              ? lastId
+              : cart[cart.length - 1]?.productId;
+          if (targetId) {
+            const input = document.querySelector<HTMLInputElement>(`[data-price-input="${targetId}"]`);
+            input?.focus();
+            input?.select();
+          }
+        }
+      } else if (key === 'w') {
+        const active = document.activeElement as HTMLElement | null;
+        if (active && active.hasAttribute('data-price-input')) {
+          e.preventDefault();
+          barcodeInputRef.current?.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [cart]);
+
+  useEffect(() => {
     if (paymentMethod === 'CASH') {
       setAmountPaid(0);
     } else {
@@ -493,25 +553,14 @@ export default function POSPage() {
     saleMutation.mutate(saleData);
   };
 
-  const handlePrintReceipt = () => {
-    if (!receiptData || printingRef.current) return;
-    printingRef.current = true;
-    printSaleReceipt(receiptData, receiptSettings);
-    setTimeout(() => {
-      printingRef.current = false;
-    }, 1500);
-  };
-
-  const handlePrintQz = async () => {
+  const handlePrintReceipt = async () => {
     if (!receiptData || printingRef.current) return;
     printingRef.current = true;
     try {
-      const ok = await printSaleReceiptQz(receiptData, receiptSettings.printerName);
-      if (ok) {
-        toast.success('Receipt sent to printer');
-      } else {
-        toast.error('QZ Tray print failed. Make sure QZ Tray is running.');
-      }
+      printReceipt(<SaleReceipt data={receiptData} />, {
+        title: `Receipt ${receiptData.sale.invoiceNumber}`,
+        paperWidth: receiptSettings.paperSize,
+      });
     } finally {
       printingRef.current = false;
     }
@@ -524,7 +573,11 @@ export default function POSPage() {
   };
 
   return (
-    <div className={`flex flex-col gap-4 lg:flex-row ${isCashier ? 'h-screen' : 'h-[calc(100vh-7rem)]'}`}>
+    <div
+      ref={layoutRef}
+      style={{ '--cart-w': `${cartWidth}px` } as CSSProperties}
+      className={`flex flex-col gap-4 lg:flex-row ${isCashier ? 'h-screen' : 'h-[calc(100vh-7rem)]'}`}
+    >
       {/* Product Grid */}
       <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
         <div className="space-y-3 border-b border-gray-200 p-4 dark:border-gray-700">
@@ -544,6 +597,7 @@ export default function POSPage() {
                   { label: 'Products', path: '/products', icon: <Package className="h-4 w-4" /> },
                   { label: 'Barcodes', path: '/barcodes', icon: <Barcode className="h-4 w-4" /> },
                   { label: 'Inventory', path: '/inventory', icon: <Warehouse className="h-4 w-4" /> },
+                  { label: 'Settings', path: '/settings', icon: <Settings className="h-4 w-4" /> },
                 ].map((item) => (
                   <button
                     key={item.path}
@@ -735,8 +789,13 @@ export default function POSPage() {
                     <span className="line-clamp-2 w-full min-h-[2rem] text-xs font-semibold leading-tight text-gray-900 dark:text-white">
                       {product.name}
                     </span>
-                    <span className="mt-1.5 text-sm font-bold text-primary-600 dark:text-primary-400">
+                    <span className="mt-1.5 flex items-center justify-center gap-1 text-sm font-bold text-primary-600 dark:text-primary-400">
                       {formatCurrency(product.sellingPrice)}
+                      {product.discountRate > 0 && (
+                        <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                          -{product.discountRate}%
+                        </span>
+                      )}
                     </span>
                     <span
                       className={`mt-1.5 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -770,23 +829,34 @@ export default function POSPage() {
         </div>
       </div>
 
+      {/* Resizer */}
+      <div
+        onPointerDown={startResize}
+        role="separator"
+        aria-orientation="vertical"
+        title="Drag to resize Current Order"
+        className="hidden w-2 shrink-0 cursor-col-resize touch-none select-none items-center justify-center rounded-lg lg:flex"
+      >
+        <div className="h-14 w-1 rounded-full bg-gray-300 transition-colors hover:bg-primary-400 dark:bg-gray-600 dark:hover:bg-primary-500" />
+      </div>
+
       {/* Cart */}
-      <aside className="flex w-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 lg:w-[24rem] xl:w-[26rem]">
+      <aside className="flex w-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800 lg:w-[var(--cart-w)] lg:shrink-0">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3.5 dark:border-gray-700">
-          <h2 className="text-base font-bold text-gray-900 dark:text-white">Current Order</h2>
+          <h2 className="text-lg font-bold text-gray-900 dark:text-white">Current Order</h2>
           {cart.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-primary-100 px-2.5 py-0.5 text-xs font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-100 px-2.5 py-0.5 text-sm font-semibold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
               {cart.length} item{cart.length !== 1 ? 's' : ''}
             </span>
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3">
+        <div className="flex-1 overflow-y-auto p-4">
           {cart.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-gray-400">
-              <ShoppingCart className="mb-3 h-10 w-10" />
-              <p className="text-sm">Cart is empty</p>
-              <p className="mt-1 text-xs text-gray-400">Scan a barcode or tap a product to begin</p>
+              <ShoppingCart className="mb-3 h-12 w-12" />
+              <p className="text-base">Cart is empty</p>
+              <p className="mt-1 text-sm text-gray-400">Scan a barcode or tap a product to begin</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -796,19 +866,19 @@ export default function POSPage() {
                   <div
                     key={item.productId}
                     data-cart-item={item.productId}
-                    className="rounded-xl border border-gray-200 p-3 transition-colors hover:border-primary-200 dark:border-gray-700 dark:hover:border-primary-700"
+                    className="rounded-xl border border-gray-200 p-4 transition-colors hover:border-primary-200 dark:border-gray-700 dark:hover:border-primary-700"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                        <p className="truncate text-base font-semibold text-gray-900 dark:text-white">
                           {item.name}
                         </p>
                         {discountPerUnit > 0 ? (
-                          <p className="mt-0.5 text-xs text-red-500">
+                          <p className="mt-0.5 text-sm text-red-500">
                             {formatCurrency(item.price)} · -{formatCurrency(discountPerUnit)}/unit
                           </p>
                         ) : (
-                          <p className="mt-0.5 text-xs text-gray-400">{formatCurrency(item.price)} each</p>
+                          <p className="mt-0.5 text-sm text-gray-400">{formatCurrency(item.price)} each</p>
                         )}
                       </div>
                       <button
@@ -816,7 +886,7 @@ export default function POSPage() {
                         title="Remove"
                         className="rounded-lg p-1.5 text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-5 w-5" />
                       </button>
                     </div>
 
@@ -826,14 +896,14 @@ export default function POSPage() {
                           onClick={() => updateQuantity(item.productId, item.quantity - 1)}
                           className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
                         >
-                          <Minus className="h-3.5 w-3.5" />
+                          <Minus className="h-4 w-4" />
                         </button>
-                        <span className="w-7 text-center text-sm font-semibold">{item.quantity}</span>
+                        <span className="w-9 text-center text-base font-semibold">{item.quantity}</span>
                         <button
                           onClick={() => updateQuantity(item.productId, item.quantity + 1)}
                           className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
                         >
-                          <Plus className="h-3.5 w-3.5" />
+                          <Plus className="h-4 w-4" />
                         </button>
                       </div>
                       <input
@@ -845,10 +915,10 @@ export default function POSPage() {
                         onChange={(e) => updateFinalPrice(item.productId, e.target.value)}
                         title="Final price per unit"
                         data-price-input={item.productId}
-                        className="w-24 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-right text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        className="w-28 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-right text-base focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                       />
                       <span className="ml-auto text-right">
-                        <span className="text-sm font-bold text-gray-900 dark:text-white">
+                        <span className="text-base font-bold text-gray-900 dark:text-white">
                           {formatCurrency(item.finalPrice * item.quantity)}
                         </span>
                       </span>
@@ -862,7 +932,7 @@ export default function POSPage() {
 
         {/* Totals */}
         <div className="border-t border-gray-200 p-4 dark:border-gray-700">
-          <div className="space-y-1.5 text-sm">
+          <div className="space-y-2 text-base">
             <div className="flex justify-between text-gray-600 dark:text-gray-400">
               <span>Subtotal</span>
               <span className="font-medium">{formatCurrency(subtotal)}</span>
@@ -874,8 +944,8 @@ export default function POSPage() {
               </div>
             )}
             <div className="flex items-center justify-between border-t border-gray-200 pt-2 dark:border-gray-700">
-              <span className="text-base font-bold text-gray-900 dark:text-white">Total</span>
-              <span className="text-xl font-bold text-primary-600 dark:text-primary-400">{formatCurrency(total)}</span>
+              <span className="text-lg font-bold text-gray-900 dark:text-white">Total</span>
+              <span className="text-2xl font-bold text-primary-600 dark:text-primary-400">{formatCurrency(total)}</span>
             </div>
           </div>
           <div className="mt-3 flex gap-2">
@@ -1057,13 +1127,7 @@ export default function POSPage() {
               >
                 Print Receipt
               </Button>
-              <Button
-                onClick={handlePrintQz}
-                className="flex-1"
-                disabled={!receiptData}
-              >
-                Print QZ
-              </Button>
+
             </div>
           </div>
         </div>

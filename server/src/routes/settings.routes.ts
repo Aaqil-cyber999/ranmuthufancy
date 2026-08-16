@@ -10,6 +10,11 @@ import { txn } from '../utils/txn';
 const router = Router();
 router.use(authenticate);
 
+// A cashier may only change the receipt-printer settings. Everything else
+// (business info, tax/currency, inventory, barcode label printer) stays
+// admin-only. Mirrors CASHIER_SETTING_KEYS in client SettingsPage.
+const CASHIER_ALLOWED_KEYS = new Set(['paperSize', 'printerMode', 'printerName', 'autoPrint']);
+
 router.get('/', async (req: AuthRequest, res: Response) => {
   try {
     const settings = await prisma.settings.findMany();
@@ -20,12 +25,23 @@ router.get('/', async (req: AuthRequest, res: Response) => {
   }
 });
 
-router.put('/', authorize('ADMIN'), async (req: AuthRequest, res: Response) => {
+router.put('/', authorize('ADMIN', 'CASHIER'), async (req: AuthRequest, res: Response) => {
   try {
-    const { settings } = req.body;
+    let { settings } = req.body;
 
     if (!settings || typeof settings !== 'object') {
       throw createError(400, 'Settings object is required');
+    }
+
+    if (req.user!.role === 'CASHIER') {
+      const filtered: Record<string, string> = {};
+      for (const [key, value] of Object.entries(settings)) {
+        if (CASHIER_ALLOWED_KEYS.has(key)) filtered[key] = String(value);
+      }
+      settings = filtered;
+      if (Object.keys(settings).length === 0) {
+        throw createError(403, 'Cashiers can only update printer and receipt settings');
+      }
     }
 
     const updated = await txn(async (tx) => {

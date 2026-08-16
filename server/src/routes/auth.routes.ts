@@ -21,10 +21,9 @@ const REFRESH_MS = 30 * 24 * 60 * 60 * 1000; // 30 days, keep aligned with REFRE
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isTest() ? 1000 : 10,
+  max: Infinity,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { message: 'Too many login attempts. Please try again in 15 minutes.' },
 });
 
 const refreshLimiter = rateLimit({

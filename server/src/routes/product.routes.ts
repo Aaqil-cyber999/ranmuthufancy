@@ -6,7 +6,7 @@ import { authorize } from '../middleware/rbac';
 import { validate } from '../middleware/validate';
 import { createError } from '../middleware/errorHandler';
 import { getPagination, getPaginationMeta, buildSearchWhere, PaginationQuery } from '../utils/pagination';
-import { generateBarcodeString, generateBarcodeBuffer } from '../utils/barcode';
+import { generateBarcodeString, generateBarcodeBuffer, generateUniqueBarcodeString } from '../utils/barcode';
 import { txn } from '../utils/txn';
 import { realtimeHub } from '../realtime/hub';
 
@@ -144,7 +144,7 @@ router.get('/:id', async (req: AuthRequest, res: Response) => {
 
 router.post(
   '/',
-  authorize('ADMIN', 'STORE_MANAGER'),
+  authorize('ADMIN', 'STORE_MANAGER', 'CASHIER'),
   [
     body('name').notEmpty().withMessage('Product name is required'),
     body('costPrice').isFloat({ min: 0 }).withMessage('Cost price must be a positive number'),
@@ -159,7 +159,12 @@ router.post(
         expiryDate, image, categoryId, brandId, supplierId, barcode, sku,
       } = req.body;
 
-      const productBarcode = barcode || generateBarcodeString();
+      const productBarcode =
+        barcode ||
+        (await generateUniqueBarcodeString(async (v) => {
+          const hit = await prisma.product.findUnique({ where: { barcode: v } });
+          return !!hit;
+        }));
       const productSku = sku || `SKU-${Date.now().toString(36).toUpperCase()}`;
 
       const existingBarcode = await prisma.product.findUnique({ where: { barcode: productBarcode } });
@@ -221,7 +226,7 @@ router.post(
 
 router.put(
   '/:id',
-  authorize('ADMIN', 'STORE_MANAGER'),
+  authorize('ADMIN', 'STORE_MANAGER', 'CASHIER'),
   [
     body('name').optional().notEmpty().withMessage('Name cannot be empty'),
     body('costPrice').optional().isFloat({ min: 0 }).withMessage('Cost price must be positive'),
@@ -240,24 +245,32 @@ router.put(
       } = req.body;
 
       const updateData: any = {};
-      if (name !== undefined) updateData.name = name;
-      if (sku !== undefined) updateData.sku = sku;
-      if (barcode !== undefined) updateData.barcode = barcode;
-      if (description !== undefined) updateData.description = description;
-      if (costPrice !== undefined) updateData.costPrice = parseFloat(costPrice);
-      if (sellingPrice !== undefined) updateData.sellingPrice = parseFloat(sellingPrice);
-      if (discountRate !== undefined) updateData.discountRate = parseFloat(discountRate);
-      if (minStockLevel !== undefined) updateData.minStockLevel = parseInt(minStockLevel);
-      if (maxStockLevel !== undefined) updateData.maxStockLevel = maxStockLevel ? parseInt(maxStockLevel) : null;
-      if (unit !== undefined) updateData.unit = unit;
-      if (stockQuantity !== undefined) updateData.stockQuantity = parseInt(stockQuantity);
-      if (batchNumber !== undefined) updateData.batchNumber = batchNumber;
-      if (expiryDate !== undefined) updateData.expiryDate = expiryDate ? new Date(expiryDate) : null;
-      if (image !== undefined) updateData.image = image;
-      if (categoryId !== undefined) updateData.categoryId = categoryId || null;
-      if (brandId !== undefined) updateData.brandId = brandId || null;
-      if (supplierId !== undefined) updateData.supplierId = supplierId || null;
-      if (isActive !== undefined) updateData.isActive = isActive;
+      if (req.user!.role === 'CASHIER') {
+        // Cashiers may only adjust stock quantities through the update
+        // endpoint. Every other field is ignored so prices, names, and other
+        // product settings can't be changed by a cashier, regardless of what a
+        // client sends.
+        if (stockQuantity !== undefined) updateData.stockQuantity = parseInt(stockQuantity);
+      } else {
+        if (name !== undefined) updateData.name = name;
+        if (sku !== undefined) updateData.sku = sku;
+        if (barcode !== undefined) updateData.barcode = barcode;
+        if (description !== undefined) updateData.description = description;
+        if (costPrice !== undefined) updateData.costPrice = parseFloat(costPrice);
+        if (sellingPrice !== undefined) updateData.sellingPrice = parseFloat(sellingPrice);
+        if (discountRate !== undefined) updateData.discountRate = parseFloat(discountRate);
+        if (minStockLevel !== undefined) updateData.minStockLevel = parseInt(minStockLevel);
+        if (maxStockLevel !== undefined) updateData.maxStockLevel = maxStockLevel ? parseInt(maxStockLevel) : null;
+        if (unit !== undefined) updateData.unit = unit;
+        if (stockQuantity !== undefined) updateData.stockQuantity = parseInt(stockQuantity);
+        if (batchNumber !== undefined) updateData.batchNumber = batchNumber;
+        if (expiryDate !== undefined) updateData.expiryDate = expiryDate ? new Date(expiryDate) : null;
+        if (image !== undefined) updateData.image = image;
+        if (categoryId !== undefined) updateData.categoryId = categoryId || null;
+        if (brandId !== undefined) updateData.brandId = brandId || null;
+        if (supplierId !== undefined) updateData.supplierId = supplierId || null;
+        if (isActive !== undefined) updateData.isActive = isActive;
+      }
 
       const product = await prisma.product.update({
         where: { id: req.params.id },
@@ -329,7 +342,10 @@ router.post('/:id/duplicate', authorize('ADMIN', 'STORE_MANAGER'), async (req: A
     const original = await prisma.product.findUnique({ where: { id: req.params.id } });
     if (!original) throw createError(404, 'Product not found');
 
-    const newBarcode = generateBarcodeString();
+    const newBarcode = await generateUniqueBarcodeString(async (v) => {
+      const hit = await prisma.product.findUnique({ where: { barcode: v } });
+      return !!hit;
+    });
     const newSku = `SKU-${Date.now().toString(36).toUpperCase()}`;
 
     const duplicate = await prisma.product.create({
@@ -371,13 +387,22 @@ router.post('/bulk-import', authorize('ADMIN', 'STORE_MANAGER'), async (req: Aut
       throw createError(400, 'Products array is required');
     }
 
+    const existingBarcodes = await prisma.product.findMany({ select: { barcode: true } });
+    const usedBarcodes = new Set(existingBarcodes.map((p) => p.barcode));
+
     const results = await txn(async (tx) => {
       const created = [];
       const errors = [];
 
       for (const item of products) {
         try {
-          const barcode = item.barcode || generateBarcodeString();
+          let barcode = item.barcode;
+          if (!barcode) {
+            do {
+              barcode = generateBarcodeString();
+            } while (usedBarcodes.has(barcode));
+            usedBarcodes.add(barcode);
+          }
           const sku = item.sku || `SKU-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6)}`;
 
           const product = await tx.product.create({

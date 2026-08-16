@@ -25,6 +25,7 @@ export interface Category {
   parentId?: string;
   createdAt: string;
   updatedAt: string;
+  _count?: { products: number };
 }
 
 export interface Brand {
@@ -33,6 +34,7 @@ export interface Brand {
   logo?: string;
   createdAt: string;
   updatedAt: string;
+  _count?: { products: number };
 }
 
 export interface Supplier {

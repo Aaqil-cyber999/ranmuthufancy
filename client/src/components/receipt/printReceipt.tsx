@@ -1,10 +1,11 @@
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 
 const buildPrintCss = (widthMM: number) => `
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; color-adjust: exact; }
   @page { size: ${widthMM}mm auto; margin: 0; }
-  html, body { width: ${widthMM}mm; background: #ffffff; }
+  html, body { width: ${widthMM}mm; background: #ffffff; color: #000000; -webkit-print-color-adjust: exact; print-color-adjust: exact; color-adjust: exact; }
 `;
 
 let printBusy = false;
@@ -24,9 +25,11 @@ export function printReceipt(node: ReactNode, options?: { title?: string; paperW
 
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
+  // Must stay rendered (no display:none / visibility:hidden) or the browser
+  // prints a blank page; off-screen positioning keeps it invisible on screen.
   iframe.style.cssText =
-    `position: fixed; left: -9999px; top: 0; width: ${paperWidth}mm; height: 0; border: 0; ` +
-    'visibility: hidden;';
+    `position: fixed; left: -9999px; top: 0; width: ${paperWidth}mm; height: 150px; border: 0; ` +
+    'background: #ffffff; pointer-events: none;';
   document.body.appendChild(iframe);
 
   const win = iframe.contentWindow;
@@ -53,11 +56,12 @@ export function printReceipt(node: ReactNode, options?: { title?: string; paperW
   }
 
   let finished = false;
+  let root: ReturnType<typeof createRoot> | undefined;
   const finish = () => {
     if (finished) return;
     finished = true;
     try {
-      root.unmount();
+      root?.unmount();
     } catch {
       // ignore
     }
@@ -65,14 +69,23 @@ export function printReceipt(node: ReactNode, options?: { title?: string; paperW
     printBusy = false;
   };
 
-  const root = createRoot(mount);
-  root.render(node);
+  try {
+    root = createRoot(mount);
+    // flushSync guarantees the receipt is in the DOM before win.print() is
+    // called, so the print preview is never blank.
+    flushSync(() => {
+      root?.render(node);
+    });
+  } catch {
+    finish();
+    return;
+  }
 
   win.onafterprint = finish;
 
-  // A single animation frame is enough for the browser to lay out the receipt
-  // before printing. This keeps the Complete Sale -> printer path as close to
-  // instant as the browser allows (no image rendering, no popup, no screenshots).
+  // One animation frame gives the browser time to lay out the receipt before
+  // printing. This keeps the Complete Sale -> printer path as close to instant
+  // as the browser allows (no image rendering, no popup, no screenshots).
   requestAnimationFrame(() => {
     try {
       win.focus();

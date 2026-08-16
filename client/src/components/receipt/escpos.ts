@@ -125,7 +125,7 @@ export function buildSaleReceiptBytes(data: SaleReceiptData): Uint8Array {
   if (sale.customer?.name) out.push(...twoCol('Customer:', sale.customer.name, cols));
   out.push(...divider(cols));
 
-  out.push(...line(`Item${' '.repeat(cols - 20)}Qty  Price    Total`));
+  out.push(...line('Item'.padEnd(Math.max(8, cols - 20)) + 'Qty'.padStart(4) + 'Price'.padStart(8) + 'Total'.padStart(8)));
   for (const item of sale.items) {
     out.push(...itemRow(
       item.product.name,
@@ -182,38 +182,134 @@ export interface BarcodeLabelData {
 }
 
 /**
+ * Native CODE128 module count for a value. GS k auto-selects subset C for
+ * digit pairs, so a 15-digit value encodes as: start (11) + 9 data symbols
+ * (7 pairs + switch-to-B + tail digit, 11 each) + checksum (11) + stop (13) =
+ * 134 modules. Non-numeric values fall back to subset B (one symbol per char).
+ */
+function code128Modules(value: string): number {
+  const isNumeric = /^\d+$/.test(value);
+
+  if (isNumeric) {
+    const dataSymbols = Math.ceil(value.length / 2);
+    return 11 * (1 + dataSymbols + 1) + 13;
+  }
+
+  return 11 * (value.length + 2) + 13;
+}
+function encodeCode128Data(value: string): number[] {
+  // Numeric barcode → CODE128-C
+  if (/^\d+$/.test(value)) {
+    const digits = value;
+
+    // Even number of digits → entirely CODE128-C
+    if (digits.length % 2 === 0) {
+      return [
+        123, 67, // {C
+        ...Array.from(
+          { length: digits.length / 2 },
+          (_, i) => Number(digits.slice(i * 2, i * 2 + 2))
+        ),
+      ];
+    }
+
+    // Odd number → first digit in B, then switch to C
+    return [
+      123, 66, // {B
+      digits.charCodeAt(0),
+      123, 67, // {C
+      ...Array.from(
+        { length: (digits.length - 1) / 2 },
+        (_, i) => Number(digits.slice(1 + i * 2, 3 + i * 2))
+      ),
+    ];
+  }
+
+  // Other barcodes → CODE128-B
+  return [
+    123, 66, // {B
+    ...Array.from(value).map((ch) => ch.charCodeAt(0)),
+  ];
+}
+
+/**
+ * Widest GS w multiplier (dots per module) that keeps the whole barcode plus a
+ * ~1.5mm quiet zone on each side inside the label width. 1 dot = 0.125mm.
+ * A hardcoded GS w 3 (0.375mm) makes a 15-digit CODE128 ~50mm wide — far wider
+ * than a 30mm label, so the bars run off the label and nothing is scannable.
+ */
+function barcodeModuleWidthDots(modules: number, labelWidthMm: number): number {
+  const dotsPerMm = 8; // 203 dpi
+  const labelDots = Math.floor(labelWidthMm * dotsPerMm);
+  const quietDots = Math.round(1.5 * dotsPerMm);
+  const available = labelDots - 2 * quietDots;
+  return Math.max(1, Math.min(6, Math.floor(available / Math.max(1, modules))));
+}
+
+/**
  * Builds one barcode label as raw ESC/POS. The barcode itself is printed with
  * the printer's native CODE128 command (GS k), so there is no image rendering
  * or pixel scaling — the printer generates crisp, scanner-friendly bars.
  */
 export function buildBarcodeLabelBytes(data: BarcodeLabelData): Uint8Array {
   const out: number[] = [...init];
+  // ESC 7 n : print density (Epson ESC/POS; higher n = darker). Sent after the
+  // init reset. Xprinter firmwares that implement it print darker labels; ones
+  // that don't simply ignore it. 92 is a dark-but-safe setting: 40 (the old
+  // value) renders faint gray-black on many Xprinter units, while values above
+  // ~100 risk overburn that makes bars bleed together.
+  out.push(...[ESC, 0x37, 0x5c]);
   out.push(...alignCenter);
 
   const brand = 'RANMUTHU FANCY';
   out.push(...line(brand, { center: true, bold: true }));
 
-  if (data.price) out.push(...line(data.price, { center: true, bold: true }));
-
   // Native CODE128 barcode with the human-readable value printed below it.
-  const heightDots = Math.max(80, Math.min(180, Math.round((data.heightMm || 30) * 6)));
+  // The module width is fitted to the label (GS w) so the bars stay on the
+  // label with a real quiet zone. Bar height adapts to the label height: up to
+  // ~55% of it (capped so brand + price + name lines always fit). Taller bars
+  // and wider modules are what let a scanner read the code from a distance.
+  const modules = code128Modules(data.barcode);
+  const widthDots = barcodeModuleWidthDots(modules, data.widthMm || 30);
+  const labelDots = Math.round((data.heightMm || 20) * 8);
+  const heightDots = Math.max(
+    55,
+    Math.min(labelDots - 80, Math.round(labelDots * 0.55))
+  );
   out.push(...[GS, 0x48, 0x02]);   // GS H 2 : HRI below barcode
   out.push(...[GS, 0x66, 0x01]);   // GS f 1 : HRI font B (smaller)
   out.push(...[GS, 0x68, heightDots]); // GS h : barcode height (dots)
-  out.push(...[GS, 0x77, 0x03]);   // GS w : horizontal scale
-  out.push(...[GS, 0x6b, 0x4a]);   // GS k 74 : CODE128, HRI printed
-  out.push(...encodeText(data.barcode));
-  out.push(0x00);                  // NUL terminator for GS k data
+  out.push(...[GS, 0x77, widthDots]);  // GS w : horizontal scale (dots/module)
+
+  // GS k 73 <n> <d1...dn> : CODE128 (length-counted form, no NUL). n must be
+  // the number of data bytes; the first two bytes select the code set ({C for
+  // digit pairs, {B for text) and the printer adds start/stop + check digit.
+  // Using this encoding with a NUL terminator, or without n, corrupts the
+  // value on Epson/Xprinter-class firmware.
+  const barcodeData = encodeCode128Data(data.barcode);
+  out.push(...[GS, 0x6b, 0x49, barcodeData.length]); // GS k 73 n : CODE128
+  out.push(...barcodeData);
   out.push(0x0a);                  // advance past the barcode
 
-  const name = data.productName.length > 24 ? data.productName.slice(0, 23) + '~' : data.productName;
-  out.push(...line(name, { center: true }));
+  if (data.price) out.push(...line(data.price, { center: true, bold: true }));
 
-  // Feed roughly the label height so the next label starts at the gap, then a
-  // partial cut (ignored by printers without a cutter).
-  const feedDots = Math.min(255, Math.max(1, Math.round((data.heightMm || 30) * 8 * 0.7)));
-  out.push(...[ESC, 0x4a, feedDots]); // ESC J n : print and feed n dots
-  out.push(...[GS, 0x56, 0x01]);      // GS V 1 : partial cut
+  // Font A is 12 dots per character, so a 30mm (240 dot) label fits at most 20
+  // characters. Longer names are truncated so the last line stays on the label.
+  const name = data.productName.length > 20 ? data.productName.slice(0, 19) + '~' : data.productName;
+  out.push(...line(name, { center: true, bold: true }));
+
+  // Advance to the next label's gap: after the content (brand line + barcode
+  // block, which feeds its own height including HRI + price + name) feed the
+  // remaining distance plus ~2mm (16 dots) of gap. No cutter command: the
+  // XP-236B has no cutter and a partial cut (GS V 1) is ignored there anyway.
+  const contentDots = 24 + heightDots + (data.price ? 24 : 0) + 24;
+  const feedDots = Math.min(255, Math.max(8, labelDots - contentDots + 16));
+  out.push(...[ESC, 0x4A, feedDots]); // ESC J n : print and feed n dots
+
+  console.log(
+    '[BARCODE] native label:',
+    JSON.stringify({ barcode: data.barcode, encodedBytes: barcodeData.length, gsW: widthDots, gsH: heightDots, feed: feedDots })
+  );
 
   return new Uint8Array(out);
 }
@@ -368,6 +464,7 @@ async function writeBytes(bytes: Uint8Array, key: PortKey): Promise<boolean> {
   if (!s.writer) return false;
   try {
     await s.writer.write(bytes);
+    console.log(`[BARCODE] writeBytes key=${key} bytes=${bytes.length}`);
     return true;
   } catch {
     return false;
@@ -398,7 +495,9 @@ export async function printBarcodeLabelsEscPos(
   labels: BarcodeLabelData[],
   key: PortKey = 'barcode'
 ): Promise<boolean> {
-  if (!isEscPosConnected(key)) return false;
+  const connected = isEscPosConnected(key);
+  console.log(`[BARCODE] printBarcodeLabelsEscPos: connected=${connected} labels=${labels.length}`);
+  if (!connected) return false;
   for (const label of labels) {
     const copies = Math.max(1, Math.floor(label.quantity || 1));
     for (let i = 0; i < copies; i++) {

@@ -172,7 +172,7 @@ export default function InventoryPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Card>
+          <Card accent="blue">
             <div className="flex items-center gap-4">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-blue-100 dark:bg-blue-900/30">
                 <Package className="h-6 w-6 text-blue-600 dark:text-blue-400" />
@@ -185,7 +185,7 @@ export default function InventoryPage() {
               </div>
             </div>
           </Card>
-          <Card>
+          <Card accent="amber">
             <div className="flex items-center gap-4">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-amber-100 dark:bg-amber-900/30">
                 <AlertTriangle className="h-6 w-6 text-amber-600 dark:text-amber-400" />

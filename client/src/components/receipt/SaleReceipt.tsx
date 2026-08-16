@@ -71,14 +71,12 @@ export function SaleReceipt({ data }: { data: SaleReceiptData }) {
       </table>
 
       <div>
-        <span>
-          No of items: <span style={boldStyle}>{sale.items.length}</span>
-        </span>
+        <span>No of items: {sale.items.length}</span>
       </div>
 
       <div style={dividerStyle} />
 
-      <div style={rowStyle}>
+      <div style={{ ...rowStyle, ...boldStyle }}>
         <span style={rowLabelStyle}>Subtotal</span>
         <span style={rowValueStyle}>{formatReceiptCurrency(sale.subtotal)}</span>
       </div>
@@ -116,8 +114,8 @@ function SaleReceiptItemRow({ item }: { item: SaleReceiptItem }) {
       <td style={tdLeftStyle}>{item.product.name}</td>
       <td style={tdCenterStyle}>{item.quantity}</td>
       <td style={tdRightStyle}>{formatReceiptCurrency(item.originalUnitPrice || item.unitPrice)}</td>
-      <td style={item.totalDiscount > 0 ? tdRightStyle : tdCenterStyle}>{item.totalDiscount > 0 ? `-${formatReceiptCurrency(item.totalDiscount)}` : '-'}</td>
-      <td style={{ ...tdRightStyle, ...boldStyle }}>{formatReceiptCurrency(item.totalAmount)}</td>
+      <td style={tdRightStyle}>{item.totalDiscount > 0 ? `-${formatReceiptCurrency(item.totalDiscount)}` : '-'}</td>
+      <td style={tdRightStyle}>{formatReceiptCurrency(item.totalAmount)}</td>
     </tr>
   );
 }

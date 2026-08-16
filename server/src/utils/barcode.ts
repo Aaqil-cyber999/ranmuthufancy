@@ -1,10 +1,27 @@
 import QRCode from 'qrcode';
 
 export const generateBarcodeString = (): string => {
-  const prefix = '480';
-  const timestamp = Date.now().toString().slice(-9);
-  const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-  return prefix + timestamp + random;
+  // Short numeric product ID (6 digits). CODE128 auto-selects subset C for
+  // digit pairs, so 6 digits encode in only ~68 modules — roughly half of a
+  // 13-digit EAN (123 modules) and a third of the old 15-digit auto value
+  // (134 modules). On a 30mm label that lets each module print at 2-3 dots
+  // (0.25-0.375mm) instead of 1 dot, which scanners read far more reliably.
+  return String(Math.floor(100000 + Math.random() * 900000));
+};
+
+/**
+ * Generates a short barcode that does not collide with any existing product
+ * barcode. `isTaken` should query the database for the candidate value. With
+ * a 900k value space this almost always succeeds on the first try.
+ */
+export const generateUniqueBarcodeString = async (
+  isTaken: (value: string) => Promise<boolean>
+): Promise<string> => {
+  for (let i = 0; i < 25; i++) {
+    const candidate = generateBarcodeString();
+    if (!(await isTaken(candidate))) return candidate;
+  }
+  throw new Error('Could not generate a unique barcode');
 };
 
 // Simple Code128 barcode SVG generator (pure JS, no native deps)

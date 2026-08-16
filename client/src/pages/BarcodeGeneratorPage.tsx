@@ -13,8 +13,9 @@ import {
 import toast from 'react-hot-toast';
 import api from '../lib/api';
 import { queryKeys } from '../lib/queryKeys';
-import { LABEL_SIZES, parseBarcodeLabelSettings, printBarcodeLabelsBrowser } from '../lib/barcodeLabels';
-import { isEscPosConnected, printBarcodeLabelsEscPos } from '../components/receipt/escpos';
+import { LABEL_SIZES, parseBarcodeLabelSettings } from '../lib/barcodeLabels';
+import { isEscPosConnected } from '../components/receipt/escpos';
+import { printBarcodeLabels } from '../components/receipt/printBarcodeLabels';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
@@ -31,10 +32,10 @@ interface BarcodeItem {
 }
 
 function generateBarcodeValue(): string {
-  const prefix = '480';
-  const timestamp = Date.now().toString().slice(-9);
-  const random = Math.floor(Math.random() * 1000).toString().padStart(3, '0');
-  return prefix + timestamp + random;
+  // Short numeric product ID (6 digits): CODE128 subset C encodes it in ~68
+  // modules, which prints at 2-3 dots/module on a 30mm label instead of the
+  // 1 dot forced by the old 15-digit value — much more scannable.
+  return String(Math.floor(100000 + Math.random() * 900000));
 }
 
 export default function BarcodeGeneratorPage() {
@@ -147,23 +148,14 @@ export default function BarcodeGeneratorPage() {
       quantity: item.quantity,
     }));
 
-    // Native ESC/POS path: the printer renders CODE128 bars itself (no image
-    // generation). Falls back to the browser (PNG image labels) if the USB
-    // printer is not connected.
-    if (barcodeSettings.printerMode === 'escpos' && isEscPosConnected('barcode')) {
-      const ok = await printBarcodeLabelsEscPos(
-        printItems.map((item) => ({ ...item, widthMm: size.width, heightMm: size.height }))
-      );
-      if (ok) {
-        toast.success(`${totalLabels} label${totalLabels !== 1 ? 's' : ''} sent to printer`);
-        return;
-      }
-      toast.error('Printer unavailable, using browser print');
-    }
+    console.log(`[BARCODE] BarcodeGeneratorPage print: mode=${barcodeSettings.printerMode} connected=${isEscPosConnected('barcode')} labels=${printItems.length}`);
 
-    // Browser path: print the vector SVG labels through a hidden iframe (the
-    // same reliable path used for receipts), which opens Chrome's print dialog.
-    printBarcodeLabelsBrowser(printItems, size);
+    const method = await printBarcodeLabels(barcodeSettings.printerMode, printItems, size);
+    if (method === 'none') {
+      toast.error('Could not open print dialog');
+    } else {
+      toast.success(`${totalLabels} label${totalLabels !== 1 ? 's' : ''} sent to ${method === 'browser' ? 'print queue' : 'printer'}`);
+    }
   };
 
   const handlePrintAll = () => {
@@ -276,6 +268,8 @@ export default function BarcodeGeneratorPage() {
                 { value: 'a4-sticker', label: 'A4 Sticker Sheet (50x30mm)' },
                 { value: 'thermal-50x30', label: 'Thermal Printer (50x30mm)' },
                 { value: 'thermal-40x25', label: 'Thermal Printer (40x25mm)' },
+                { value: 'thermal-30x20', label: 'Thermal Printer (30x20mm)' },
+                { value: 'thermal-35x23', label: 'Thermal Printer (35x23mm)' },
                 { value: 'zebra-50x25', label: 'Zebra Printer (50x25mm)' },
                 { value: 'brother-62x38', label: 'Brother Label (62x38mm)' },
               ]}

@@ -36,5 +36,4 @@ router.use('/users', userRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/held-bills', heldBillRoutes);
 router.use('/realtime', realtimeRoutes);
-
 export default router;

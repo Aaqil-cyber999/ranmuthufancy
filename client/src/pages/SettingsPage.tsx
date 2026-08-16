@@ -18,17 +18,25 @@ import {
   disconnectEscPosPort,
   restoreEscPosPort,
   printTestEscPos,
-  printBarcodeTestEscPos,
   kickCashDrawer,
 } from '../components/receipt/escpos';
 import { printReceipt } from '../components/receipt/printReceipt';
 import { TestReceipt } from '../components/receipt/TestReceipt';
 import { parseReceiptSettings } from '../components/receipt/receiptSettings';
-import { LABEL_SIZES, parseBarcodeLabelSettings, printBarcodeLabelsBrowser } from '../lib/barcodeLabels';
+import { printBarcodeLabels } from '../components/receipt/printBarcodeLabels';
+import { LABEL_SIZES, parseBarcodeLabelSettings } from '../lib/barcodeLabels';
+import { useAuthStore } from '../stores/authStore';
 import type { Settings } from '../types';
+
+// Keys a cashier may read/write: only the receipt-printer settings, not business
+// info, tax/currency, inventory, or the barcode/label printer. Mirrors the
+// allowlist enforced server-side in server/src/routes/settings.routes.ts.
+const CASHIER_SETTING_KEYS = ['paperSize', 'printerMode', 'printerName', 'autoPrint'];
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const isCashier = user?.role === 'CASHIER';
   const [form, setForm] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
   const [printerConnected, setPrinterConnected] = useState(isEscPosConnected());
@@ -83,7 +91,10 @@ export default function SettingsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    updateMutation.mutate(form);
+    const payload = isCashier
+      ? Object.fromEntries(CASHIER_SETTING_KEYS.filter((key) => key in form).map((key) => [key, form[key]]))
+      : form;
+    updateMutation.mutate(payload);
   };
 
   const handleConnect = async () => {
@@ -158,22 +169,20 @@ export default function SettingsPage() {
     toast.success('Barcode printer disconnected');
   };
 
-  const handleBarcodeTestPrint = () => {
+  const handleBarcodeTestPrint = async () => {
     const barcodeSettings = parseBarcodeLabelSettings(form);
     const size = LABEL_SIZES[barcodeSettings.labelSize];
-    if (barcodeSettings.printerMode === 'escpos' && isEscPosConnected('barcode')) {
-      printBarcodeTestEscPos(size).then((ok) => {
-        if (ok) toast.success('Test barcode sent to printer');
-        else toast.error('Failed to send test barcode');
-      });
-    } else {
-      const ok = printBarcodeLabelsBrowser(
-        [{ productName: 'Test Product', sku: 'TEST-001', barcode: '4801234567890', price: 'Rs. 100.00', quantity: 1 }],
-        size
-      );
-      if (!ok) toast.error('Could not open print dialog');
-      else toast.success('Test barcode sent to print queue');
-    }
+    const testItem = [
+      { productName: 'Test Product', sku: 'TEST-001', barcode: '897534', price: 'Rs. 100.00', quantity: 1 },
+    ];
+    const method = await printBarcodeLabels(
+      barcodeSettings.printerMode,
+      testItem,
+      size,
+    );
+    if (method === 'none') toast.error('Could not open print dialog');
+    else if (method === 'browser') toast.success('Test barcode sent to print queue');
+    else toast.success('Test barcode sent to printer');
   };
 
   if (isLoading || !loaded) {
@@ -193,35 +202,37 @@ export default function SettingsPage() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Business Information */}
-        <Card
-          title="Business Information"
-          subtitle="Shown on printed receipts and reports"
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Input
-              label="Business Name"
-              value={form.business_name || ''}
-              onChange={setField('business_name')}
-              required
-            />
-            <Input
-              label="Business Email"
-              type="email"
-              value={form.business_email || ''}
-              onChange={setField('business_email')}
-            />
-            <Input
-              label="Business Phone"
-              value={form.business_phone || ''}
-              onChange={setField('business_phone')}
-            />
-            <Input
-              label="Business Address"
-              value={form.business_address || ''}
-              onChange={setField('business_address')}
-            />
-          </div>
-        </Card>
+        {!isCashier && (
+          <Card
+            title="Business Information"
+            subtitle="Shown on printed receipts and reports"
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="Business Name"
+                value={form.business_name || ''}
+                onChange={setField('business_name')}
+                required
+              />
+              <Input
+                label="Business Email"
+                type="email"
+                value={form.business_email || ''}
+                onChange={setField('business_email')}
+              />
+              <Input
+                label="Business Phone"
+                value={form.business_phone || ''}
+                onChange={setField('business_phone')}
+              />
+              <Input
+                label="Business Address"
+                value={form.business_address || ''}
+                onChange={setField('business_address')}
+              />
+            </div>
+          </Card>
+        )}
 
         {/* Thermal Printer */}
         <Card
@@ -311,6 +322,7 @@ export default function SettingsPage() {
                   >
                     Open Drawer
                   </Button>
+
                 </div>
               </div>
             </div>
@@ -336,10 +348,11 @@ export default function SettingsPage() {
         </Card>
 
         {/* Barcode Label Printer */}
-        <Card
-          title="Barcode Label Printer"
-          subtitle="USB ESC/POS prints barcodes natively (no image rendering); Browser mode renders PNG labels"
-        >
+        {!isCashier && (
+          <Card
+            title="Barcode Label Printer"
+            subtitle="USB ESC/POS prints barcodes natively (no image rendering); Browser mode renders SVG labels"
+          >
           <div className="space-y-5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -351,6 +364,8 @@ export default function SettingsPage() {
                     { value: 'a4-sticker', label: 'A4 Sticker Sheet (50x30mm)' },
                     { value: 'thermal-50x30', label: 'Thermal Printer (50x30mm)' },
                     { value: 'thermal-40x25', label: 'Thermal Printer (40x25mm)' },
+                    { value: 'thermal-30x20', label: 'Thermal Printer (30x20mm)' },
+                    { value: 'thermal-35x23', label: 'Thermal Printer (35x23mm)' },
                     { value: 'zebra-50x25', label: 'Zebra Printer (50x25mm)' },
                     { value: 'brother-62x38', label: 'Brother Label (62x38mm)' },
                   ]}
@@ -365,10 +380,11 @@ export default function SettingsPage() {
                   options={[
                     { value: 'browser', label: 'Browser (HTML print)' },
                     { value: 'escpos', label: 'USB ESC/POS (native, fastest)' },
+
                   ]}
                 />
                 <p className="mt-1 text-xs text-gray-400">
-                  USB ESC/POS prints crisp barcodes directly to the label printer without images
+                  ESC/POS prints crisp barcodes natively to the label printer without images
                 </p>
               </div>
             </div>
@@ -414,7 +430,11 @@ export default function SettingsPage() {
                     variant="outline"
                     onClick={handleBarcodeTestPrint}
                     icon={<Printer className="h-4 w-4" />}
-                    disabled={!isSerialSupported() && !barcodePrinterConnected}
+                    disabled={
+                      parseBarcodeLabelSettings(form).printerMode === 'escpos' &&
+                      !isSerialSupported() &&
+                      !barcodePrinterConnected
+                    }
                   >
                     Test Barcode
                   </Button>
@@ -423,35 +443,40 @@ export default function SettingsPage() {
             </div>
           </div>
         </Card>
+        )}
 
         {/* Tax & Currency */}
-        <Card title="Tax & Currency">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Input
-              label="Currency"
-              value={form.currency || 'PKR'}
-              onChange={setField('currency')}
-            />
-            <Input
-              label="Currency Symbol"
-              value={form.currencySymbol || 'Rs.'}
-              onChange={setField('currencySymbol')}
-            />
-          </div>
-        </Card>
+        {!isCashier && (
+          <Card title="Tax & Currency">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="Currency"
+                value={form.currency || 'PKR'}
+                onChange={setField('currency')}
+              />
+              <Input
+                label="Currency Symbol"
+                value={form.currencySymbol || 'Rs.'}
+                onChange={setField('currencySymbol')}
+              />
+            </div>
+          </Card>
+        )}
 
         {/* Inventory Settings */}
-        <Card title="Inventory Settings">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Input
-              label="Low Stock Alert Threshold"
-              type="number"
-              min="0"
-              value={form.lowStockThreshold || '10'}
-              onChange={setField('lowStockThreshold')}
-            />
-          </div>
-        </Card>
+        {!isCashier && (
+          <Card title="Inventory Settings">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="Low Stock Alert Threshold"
+                type="number"
+                min="0"
+                value={form.lowStockThreshold || '10'}
+                onChange={setField('lowStockThreshold')}
+              />
+            </div>
+          </Card>
+        )}
 
         <div className="flex justify-end">
           <Button type="submit" loading={updateMutation.isPending} icon={<Save className="h-4 w-4" />}>

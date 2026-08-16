@@ -10,9 +10,13 @@ export const paperStyle: CSSProperties = {
   boxSizing: 'border-box',
   backgroundColor: '#ffffff',
   color: '#000000',
-  fontFamily: '"Courier New", "Courier", monospace',
+  fontFamily: '"Arial", "Helvetica Neue", "Helvetica", sans-serif',
   fontSize: '12px',
   lineHeight: '1.5',
+  fontVariantNumeric: 'tabular-nums',
+  textRendering: 'geometricPrecision',
+  WebkitPrintColorAdjust: 'exact',
+  printColorAdjust: 'exact',
 };
 
 export const centerStyle: CSSProperties = { textAlign: 'center' };
@@ -67,14 +71,12 @@ export const tableStyle: CSSProperties = {
 };
 
 export const thStyle: CSSProperties = {
-  fontWeight: 'bold',
   textAlign: 'left',
   padding: '2px 2px',
   borderBottom: '1px dashed #000000',
 };
 
 export const thRightStyle: CSSProperties = {
-  fontWeight: 'bold',
   textAlign: 'right',
   padding: '2px 2px',
   borderBottom: '1px dashed #000000',
@@ -83,11 +85,10 @@ export const thRightStyle: CSSProperties = {
 export const tdStyle: CSSProperties = {
   padding: '2px 2px',
   verticalAlign: 'top',
-  borderBottom: '1px solid #e5e5e5',
 };
 
 export const tdLeftStyle: CSSProperties = { ...tdStyle, textAlign: 'left' };
 
-export const tdCenterStyle: CSSProperties = { ...tdStyle, textAlign: 'center' };
+export const tdCenterStyle: CSSProperties = { ...tdStyle, textAlign: 'center', whiteSpace: 'nowrap' };
 
-export const tdRightStyle: CSSProperties = { ...tdStyle, textAlign: 'right' };
+export const tdRightStyle: CSSProperties = { ...tdStyle, textAlign: 'right', whiteSpace: 'nowrap' };

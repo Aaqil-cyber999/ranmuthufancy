@@ -15,9 +15,11 @@ export function printSaleReceipt(data: SaleReceiptData, settings: ReceiptPrintSe
     printReceipt(<SaleReceipt data={data} />, { title, paperWidth: settings.paperSize });
 
   if (settings.printerMode === 'escpos' && isEscPosConnected()) {
-    printSaleReceiptEscPos(data).then((ok) => {
-      if (!ok) runHtml();
-    });
+    printSaleReceiptEscPos(data)
+      .then((ok) => {
+        if (!ok) runHtml();
+      })
+      .catch(() => runHtml());
   } else {
     runHtml();
   }
