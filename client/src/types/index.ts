@@ -398,6 +398,7 @@ export interface ProductFormData {
   categoryId: string;
   brandId?: string;
   costPrice: number;
+  profitMargin?: number;
   sellingPrice: number;
   stockQuantity: number;
   minStockLevel: number;

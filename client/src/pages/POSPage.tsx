@@ -18,7 +18,7 @@ import { Spinner } from '../components/ui/Spinner';
 import { SaleReceipt } from '../components/receipt/SaleReceipt';
 import { printSaleReceipt } from '../components/receipt/printSaleReceipt';
 import { printReceipt } from '../components/receipt/printReceipt';
-import { restoreEscPosPort } from '../components/receipt/escpos';
+import { kickCashDrawer, restoreEscPosPort } from '../components/receipt/escpos';
 import { parseReceiptSettings } from '../components/receipt/receiptSettings';
 import type { SaleReceiptData } from '../components/receipt/receiptTypes';
 import type { Product, SaleFormData, HeldBill } from '../types';
@@ -65,7 +65,26 @@ export default function POSPage() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const isCashier = user?.role === 'CASHIER';
-  const [cart, setCart] = useState<CartItem[]>([]);
+  // The cart must survive navigating away from the POS (e.g. to Inventory),
+  // otherwise items added before checkout would silently disappear. It is
+  // restored from sessionStorage on mount and saved on every change; stock is
+  // still only decremented server-side when the sale is completed.
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = sessionStorage.getItem('pos-cart');
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) ? (parsed as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('pos-cart', JSON.stringify(cart));
+    } catch {
+      // ignore storage errors
+    }
+  }, [cart]);
   const [search, setSearch] = useState('');
   const [barcodeScan, setBarcodeScan] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState('');
@@ -557,6 +576,10 @@ export default function POSPage() {
     if (!receiptData || printingRef.current) return;
     printingRef.current = true;
     try {
+      const drawerOk = await kickCashDrawer().catch(() => false);
+      if (!drawerOk) {
+        toast('Connect receipt printer in Settings to open cash drawer', { icon: '💡' });
+      }
       printReceipt(<SaleReceipt data={receiptData} />, {
         title: `Receipt ${receiptData.sale.invoiceNumber}`,
         paperWidth: receiptSettings.paperSize,
@@ -1127,7 +1150,13 @@ export default function POSPage() {
               >
                 Print Receipt
               </Button>
-
+              <Button
+                onClick={closeReceipt}
+                variant="outline"
+                className="flex-1"
+              >
+                Close
+              </Button>
             </div>
           </div>
         </div>

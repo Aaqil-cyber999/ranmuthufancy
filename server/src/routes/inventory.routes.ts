@@ -58,7 +58,7 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
       await Promise.all([
         prisma.product.findMany({
           where: { isActive: true, isArchived: false },
-          select: { stockQuantity: true, costPrice: true, minStockLevel: true },
+          select: { stockQuantity: true, costPrice: true, sellingPrice: true, minStockLevel: true },
         }),
         prisma.stockMovement.findMany({
           where: { createdAt: { gte: todayStart } },
@@ -112,11 +112,13 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
 
     let totalStockQuantity = 0;
     let totalStockValue = 0;
+    let totalStockValueSelling = 0;
     let lowStockCount = 0;
     let outOfStockCount = 0;
     for (const p of productStats) {
       totalStockQuantity += p.stockQuantity;
       totalStockValue += p.stockQuantity * p.costPrice;
+      totalStockValueSelling += p.stockQuantity * p.sellingPrice;
       if (p.stockQuantity < p.minStockLevel) lowStockCount++;
       if (p.stockQuantity === 0) outOfStockCount++;
     }
@@ -129,6 +131,7 @@ router.get('/summary', async (req: AuthRequest, res: Response) => {
         totalProducts: productStats.length,
         totalStockQuantity,
         totalStockValue: Math.round(totalStockValue * 100) / 100,
+        totalStockValueSelling: Math.round(totalStockValueSelling * 100) / 100,
         lowStockCount,
         outOfStockCount,
         todayMovements: {

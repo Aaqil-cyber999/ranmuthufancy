@@ -6,10 +6,9 @@ import {
   DollarSign,
   AlertTriangle,
   PackageX,
-  Activity,
+  Coins,
   TrendingUp,
   TrendingDown,
-  Calendar,
 } from 'lucide-react';
 import clsx from 'clsx';
 import api from '../../lib/api';
@@ -31,6 +30,7 @@ export interface InventorySummaryData {
   totalProducts: number;
   totalStockQuantity: number;
   totalStockValue: number;
+  totalStockValueSelling: number;
   lowStockCount: number;
   outOfStockCount: number;
   todayMovements: { total: number; added: number; removed: number };
@@ -220,10 +220,10 @@ export default function InventorySummary() {
           accent="red"
         />
         <StatCard
-          icon={<Activity className="h-5 w-5" />}
-          label="Today's Movements"
-          value={data.todayMovements.total.toLocaleString()}
-          subtitle={`+${data.todayMovements.added} added / -${data.todayMovements.removed} removed`}
+          icon={<Coins className="h-5 w-5" />}
+          label="Stock Value (Selling)"
+          value={formatCurrency(data.totalStockValueSelling)}
+          subtitle="At selling price"
           accent="purple"
         />
       </div>

@@ -86,9 +86,11 @@ export default function ProductsPage() {
 
   const defaultForm: ProductFormData = {
     name: '', sku: '', barcode: '', description: '', categoryId: '',
-    brandId: '', costPrice: 0, sellingPrice: 0,
+    brandId: '', costPrice: 0, profitMargin: 0, sellingPrice: 0,
     stockQuantity: 0, minStockLevel: 0, unit: 'piece', discountRate: 0,
   };
+  const calcMargin = (cost: number, sell: number) => (cost > 0 ? Math.round(((sell - cost) / cost) * 10000) / 100 : 0);
+  const applyMargin = (cost: number, margin: number) => parseFloat((cost * (1 + margin / 100)).toFixed(2));
   const [formData, setFormData] = useState<ProductFormData>(defaultForm);
 
   const { data, isLoading } = useQuery({
@@ -130,6 +132,7 @@ export default function ProductsPage() {
         name: p.name || '', sku: p.sku || '', barcode: p.barcode || '',
         description: p.description || '', categoryId: p.categoryId || '',
         brandId: p.brandId || '', costPrice: p.costPrice || 0,
+        profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
         sellingPrice: p.sellingPrice || 0, stockQuantity: p.stockQuantity || 0,
         minStockLevel: p.minStockLevel || 0, unit: p.unit || 'piece',
         discountRate: p.discountRate || 0,
@@ -232,6 +235,7 @@ export default function ProductsPage() {
         setFormData({
           name: p.name || '', sku: p.sku || '', barcode: p.barcode || '', description: p.description || '',
           categoryId: p.categoryId || '', brandId: p.brandId || '', costPrice: p.costPrice || 0,
+          profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
           sellingPrice: p.sellingPrice || 0, stockQuantity: p.stockQuantity || 0, minStockLevel: p.minStockLevel || 0,
           unit: p.unit || 'piece', discountRate: p.discountRate || 0,
         });
@@ -395,6 +399,7 @@ export default function ProductsPage() {
               setFormData({
                 name: p.name || '', sku: p.sku || '', barcode: p.barcode || '', description: p.description || '',
                 categoryId: p.categoryId || '', brandId: p.brandId || '', costPrice: p.costPrice || 0,
+                profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
                 sellingPrice: p.sellingPrice || 0, stockQuantity: p.stockQuantity || 0, minStockLevel: p.minStockLevel || 0,
                 unit: p.unit || 'piece', discountRate: p.discountRate || 0,
               });
@@ -448,6 +453,7 @@ export default function ProductsPage() {
                               name: p.name || '', sku: p.sku || '', barcode: p.barcode || val,
                               description: p.description || '', categoryId: p.categoryId || '',
                               brandId: p.brandId || '', costPrice: p.costPrice || 0,
+                              profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
                               sellingPrice: p.sellingPrice || 0, stockQuantity: 0,
                               minStockLevel: p.minStockLevel || 0, unit: p.unit || 'piece',
                               discountRate: p.discountRate || 0,
@@ -494,7 +500,14 @@ export default function ProductsPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Input label="Cost Price *" type="number" step="0.01" min="0" value={formData.costPrice} onChange={(e) => setFormData({ ...formData, costPrice: parseFloat(e.target.value) || 0 })} required />
-              <Input label="Selling Price *" type="number" step="0.01" min="0" value={formData.sellingPrice} onChange={(e) => setFormData({ ...formData, sellingPrice: parseFloat(e.target.value) || 0 })} required />
+              <Input label="Profit Margin (%)" type="number" step="0.01" min="0" value={formData.profitMargin ?? 0} onChange={(e) => {
+                const margin = parseFloat(e.target.value) || 0;
+                setFormData({ ...formData, profitMargin: margin, sellingPrice: applyMargin(formData.costPrice, margin) });
+              }} />
+              <Input label="Selling Price *" type="number" step="0.01" min="0" value={formData.sellingPrice} onChange={(e) => {
+                const price = parseFloat(e.target.value) || 0;
+                setFormData({ ...formData, sellingPrice: price, profitMargin: calcMargin(formData.costPrice, price) });
+              }} required />
               <Input label="Discount (%)" type="number" step="0.01" min="0" max="100" value={formData.discountRate} onChange={(e) => setFormData({ ...formData, discountRate: parseFloat(e.target.value) || 0 })} />
               <Input label="Stock Quantity *" type="number" min="0" value={formData.stockQuantity} onChange={(e) => setFormData({ ...formData, stockQuantity: parseInt(e.target.value) || 0 })} required />
               <Input label="Min Stock Level *" type="number" min="0" value={formData.minStockLevel} onChange={(e) => setFormData({ ...formData, minStockLevel: parseInt(e.target.value) || 0 })} required />
