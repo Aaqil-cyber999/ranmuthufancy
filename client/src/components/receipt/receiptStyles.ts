@@ -11,7 +11,7 @@ export const paperStyle: CSSProperties = {
   backgroundColor: '#ffffff',
   color: '#000000',
   fontFamily: '"Arial", "Helvetica Neue", "Helvetica", sans-serif',
-  fontSize: '12px',
+  fontSize: '16px',
   lineHeight: '1.5',
   fontVariantNumeric: 'tabular-nums',
   textRendering: 'geometricPrecision',
@@ -26,14 +26,14 @@ export const boldStyle: CSSProperties = { fontWeight: 'bold' };
 export const shopNameStyle: CSSProperties = {
   fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
   fontWeight: 'bold',
-  fontSize: '17px',
+  fontSize: '19px',
   textAlign: 'center',
   textTransform: 'uppercase',
   letterSpacing: '1px',
 };
 
 export const subStyle: CSSProperties = {
-  fontSize: '11px',
+  fontSize: '13px',
   textAlign: 'center',
 };
 
@@ -67,7 +67,7 @@ export const rowValueStyle: CSSProperties = {
 export const tableStyle: CSSProperties = {
   width: '100%',
   borderCollapse: 'collapse',
-  fontSize: '11px',
+  fontSize: '13px',
 };
 
 export const thStyle: CSSProperties = {

@@ -361,13 +361,7 @@ export default function SettingsPage() {
                   value={parseBarcodeLabelSettings(form).labelSize}
                   onChange={setField('barcodeLabelSize')}
                   options={[
-                    { value: 'a4-sticker', label: 'A4 Sticker Sheet (50x30mm)' },
-                    { value: 'thermal-50x30', label: 'Thermal Printer (50x30mm)' },
-                    { value: 'thermal-40x25', label: 'Thermal Printer (40x25mm)' },
-                    { value: 'thermal-30x20', label: 'Thermal Printer (30x20mm)' },
                     { value: 'thermal-35x23', label: 'Thermal Printer (35x23mm)' },
-                    { value: 'zebra-50x25', label: 'Zebra Printer (50x25mm)' },
-                    { value: 'brother-62x38', label: 'Brother Label (62x38mm)' },
                   ]}
                 />
                 <p className="mt-1 text-xs text-gray-400">Size of the barcode labels you use</p>

@@ -21,6 +21,11 @@ export const BARCODE_PRINT_DPI = 203;
 
 const PX_PER_MM = 96 / 25.4;
 
+// Thermal (single-label-per-page) labels are printed slightly reduced so the
+// barcode and its quiet zones fit fully on the label with no overflow onto a
+// second / blank page. 0.97 == 97% scale.
+const PRINT_SCALE = 0.97;
+
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
@@ -266,7 +271,8 @@ export function buildBarcodeLabelHtml(
        .label { display: flex; width: ${labelSize.width}mm !important; height: ${labelSize.height}mm !important; margin: 0 !important; }`
     : `@page { size: ${labelSize.width}mm ${labelSize.height}mm; margin: 0; }
        .label-container { display: block; }
-       .label { display: flex; width: ${labelSize.width}mm !important; height: ${labelSize.height}mm !important; margin: 0 !important; }`;
+       .label { display: flex; width: ${labelSize.width}mm !important; height: ${labelSize.height}mm !important; margin: 0 !important; }
+       html { zoom: ${PRINT_SCALE}; }`;
 
   return `
     <!DOCTYPE html>

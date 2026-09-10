@@ -80,7 +80,7 @@ export default function ProductsPage() {
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
   const [barcodeQty, setBarcodeQty] = useState(1);
-  const [labelSize, setLabelSize] = useState('medium');
+  const [labelSize, setLabelSize] = useState('thermal-35x23');
   const barcodeScanRef = useRef<HTMLInputElement>(null);
   const [barcodeScan, setBarcodeScan] = useState('');
 
@@ -536,11 +536,7 @@ export default function ProductsPage() {
                     onChange={(e) => setLabelSize(e.target.value)}
                     className="rounded-lg border border-gray-300 bg-gray-50 px-3 py-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                   >
-                  <option value="extra-small">Extra Small (30x20mm)</option>
                   <option value="thermal-35x23">Thermal (35x23mm)</option>
-                    <option value="small">Small (38x25mm)</option>
-                    <option value="medium">Medium (55x35mm)</option>
-                    <option value="large">Large (100x50mm)</option>
                   </select>
                 </div>
                 <Button
@@ -593,11 +589,7 @@ export default function ProductsPage() {
                   onChange={(e) => setLabelSize(e.target.value)}
                   className="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                 >
-                  <option value="extra-small">Extra Small (30x20mm)</option>
                   <option value="thermal-35x23">Thermal (35x23mm)</option>
-                  <option value="small">Small (38x25mm)</option>
-                  <option value="medium">Medium (55x35mm)</option>
-                  <option value="large">Large (100x50mm)</option>
                 </select>
               </div>
             </div>
