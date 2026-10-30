@@ -78,6 +78,7 @@ export interface Product {
   supplier?: Supplier;
   costPrice: number;
   sellingPrice: number;
+  sellingPrice2?: number | null;
   stockQuantity: number;
   minStockLevel: number;
   unit: string;
@@ -360,6 +361,7 @@ export interface SaleFormData {
     productId: string;
     quantity: number;
     finalPrice?: number;
+    originalUnitPrice?: number;
   }[];
   paymentMethod: string;
   paidAmount: number;
@@ -400,6 +402,7 @@ export interface ProductFormData {
   costPrice: number;
   profitMargin?: number;
   sellingPrice: number;
+  sellingPrice2?: number;
   stockQuantity: number;
   minStockLevel: number;
   unit: string;

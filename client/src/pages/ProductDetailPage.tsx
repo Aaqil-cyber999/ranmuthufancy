@@ -107,6 +107,11 @@ export default function ProductDetailPage() {
               <div className="rounded-lg bg-primary-50 px-3 py-1.5 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
                 {formatCurrency(product.sellingPrice)}
               </div>
+              {product.sellingPrice2 != null && product.sellingPrice2 > 0 && (
+                <div className="rounded-lg bg-primary-50 px-3 py-1.5 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
+                  {formatCurrency(product.sellingPrice2)}
+                </div>
+              )}
               <div className="rounded-lg bg-green-50 px-3 py-1.5 text-sm font-medium text-green-700 dark:bg-green-900/20 dark:text-green-400">
                 {product.stockQuantity} in stock
               </div>

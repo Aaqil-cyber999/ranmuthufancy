@@ -176,6 +176,7 @@ router.post(
     body('items.*.productId').notEmpty().withMessage('Product ID is required'),
     body('items.*.quantity').isInt({ min: 1 }).withMessage('Quantity must be at least 1'),
     body('items.*.finalPrice').optional().isFloat({ min: 0 }).withMessage('Final price must be non-negative'),
+    body('items.*.originalUnitPrice').optional().isFloat({ min: 0 }).withMessage('Original unit price must be non-negative'),
     body('paymentMethod').isIn(['CASH', 'CARD', 'BANK_TRANSFER', 'MOBILE_PAYMENT', 'CREDIT']).withMessage('Valid payment method required'),
   ],
   validate,
@@ -215,8 +216,12 @@ router.post(
         const product = productMap.get(item.productId);
         if (!product) throw createError(404, `Product with ID ${item.productId} not found or inactive`);
 
-        const originalUnitPrice = product.sellingPrice;
+        const maxAllowedPrice = Math.max(product.sellingPrice, product.sellingPrice2 ?? product.sellingPrice);
+        const originalUnitPrice = item.originalUnitPrice != null ? Number(item.originalUnitPrice) : product.sellingPrice;
         let finalUnitPrice = item.finalPrice !== undefined && item.finalPrice !== null ? Number(item.finalPrice) : originalUnitPrice;
+        if (originalUnitPrice > maxAllowedPrice) {
+          throw createError(400, `Original price for ${product.name} cannot exceed max selling price (${maxAllowedPrice})`);
+        }
         if (finalUnitPrice > originalUnitPrice) {
           throw createError(400, `Final price for ${product.name} cannot exceed original price (${originalUnitPrice})`);
         }

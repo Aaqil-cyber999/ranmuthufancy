@@ -154,7 +154,7 @@ router.post(
   async (req: AuthRequest, res: Response) => {
     try {
       const {
-        name, description, costPrice, sellingPrice, discountRate,
+        name, description, costPrice, sellingPrice, sellingPrice2, discountRate,
         stockQuantity, minStockLevel, maxStockLevel, unit, batchNumber,
         expiryDate, image, categoryId, brandId, supplierId, barcode, sku,
       } = req.body;
@@ -177,6 +177,7 @@ router.post(
         data: {
           name, sku: productSku, barcode: productBarcode, description,
           costPrice: parseFloat(costPrice), sellingPrice: parseFloat(sellingPrice),
+          sellingPrice2: sellingPrice2 ? parseFloat(sellingPrice2) : null,
           discountRate: discountRate ? parseFloat(discountRate) : 0,
           stockQuantity: stockQuantity ? parseInt(stockQuantity) : 0,
           minStockLevel: minStockLevel ? parseInt(minStockLevel) : 5,
@@ -239,7 +240,7 @@ router.put(
       if (!existing) throw createError(404, 'Product not found');
 
       const {
-        name, sku, barcode, description, costPrice, sellingPrice, discountRate,
+        name, sku, barcode, description, costPrice, sellingPrice, sellingPrice2, discountRate,
         minStockLevel, maxStockLevel, unit, stockQuantity, batchNumber, expiryDate,
         image, categoryId, brandId, supplierId, isActive,
       } = req.body;
@@ -258,6 +259,7 @@ router.put(
         if (description !== undefined) updateData.description = description;
         if (costPrice !== undefined) updateData.costPrice = parseFloat(costPrice);
         if (sellingPrice !== undefined) updateData.sellingPrice = parseFloat(sellingPrice);
+        if (sellingPrice2 !== undefined) updateData.sellingPrice2 = sellingPrice2 ? parseFloat(sellingPrice2) : null;
         if (discountRate !== undefined) updateData.discountRate = parseFloat(discountRate);
         if (minStockLevel !== undefined) updateData.minStockLevel = parseInt(minStockLevel);
         if (maxStockLevel !== undefined) updateData.maxStockLevel = maxStockLevel ? parseInt(maxStockLevel) : null;
@@ -356,6 +358,7 @@ router.post('/:id/duplicate', authorize('ADMIN', 'STORE_MANAGER'), async (req: A
         description: original.description,
         costPrice: original.costPrice,
         sellingPrice: original.sellingPrice,
+        sellingPrice2: original.sellingPrice2,
         discountRate: original.discountRate,
         stockQuantity: 0,
         minStockLevel: original.minStockLevel,
@@ -413,6 +416,7 @@ router.post('/bulk-import', authorize('ADMIN', 'STORE_MANAGER'), async (req: Aut
               description: item.description,
               costPrice: parseFloat(item.costPrice),
               sellingPrice: parseFloat(item.sellingPrice),
+              sellingPrice2: item.sellingPrice2 ? parseFloat(item.sellingPrice2) : null,
               discountRate: item.discountRate ? parseFloat(item.discountRate) : 0,
               stockQuantity: item.stockQuantity ? parseInt(item.stockQuantity) : 0,
               minStockLevel: item.minStockLevel ? parseInt(item.minStockLevel) : 5,

@@ -23,9 +23,10 @@ import { parseReceiptSettings } from '../components/receipt/receiptSettings';
 import type { SaleReceiptData } from '../components/receipt/receiptTypes';
 import type { Product, SaleFormData, HeldBill } from '../types';
 
-const FAVORITE_SLOTS = 12;
+const FAVORITE_SLOTS = 24;
 
 interface CartItem {
+  cartKey: string;
   productId: string;
   name: string;
   sku: string;
@@ -93,6 +94,7 @@ export default function POSPage() {
   const [showPayment, setShowPayment] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
   const [showHeldBills, setShowHeldBills] = useState(false);
+  const [priceSelectProduct, setPriceSelectProduct] = useState<Product | null>(null);
   const [receiptData, setReceiptData] = useState<SaleReceiptData | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<(string | null)[]>(() => {
     try {
@@ -107,8 +109,28 @@ export default function POSPage() {
   });
   const [editingTile, setEditingTile] = useState<number | null>(null);
   const [tileSearch, setTileSearch] = useState<string[]>(Array(FAVORITE_SLOTS).fill(''));
+  const [pickedProducts, setPickedProducts] = useState<Record<string, Product>>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('pos-favorite-product-cache') || '{}');
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, Product>;
+    } catch {
+      // ignore corrupt storage
+    }
+    return {};
+  });
 
   const debouncedSearch = useDebounce(search, 300);
+  const debouncedTileSearch = useDebounce(editingTile !== null ? tileSearch[editingTile] : '', 300);
+
+  const { data: tileSearchResults } = useQuery({
+    queryKey: ['pos', 'favorite-search', debouncedTileSearch],
+    queryFn: async () => {
+      if (!debouncedTileSearch.trim()) return [] as Product[];
+      const res = await api.get(`/products?search=${encodeURIComponent(debouncedTileSearch)}&isActive=true&limit=1000`);
+      return res.data.data as Product[];
+    },
+    enabled: editingTile !== null && debouncedTileSearch.trim().length > 0,
+  });
 
   const { data: products, isLoading: productsLoading } = useQuery({
     queryKey: queryKeys.products.list({ search: debouncedSearch, isActive: true }),
@@ -121,7 +143,7 @@ export default function POSPage() {
   const { data: allProducts } = useQuery({
     queryKey: ['products', 'all-active'],
     queryFn: async () => {
-      const res = await api.get('/products?isActive=true&limit=100');
+      const res = await api.get('/products?isActive=true&limit=1000');
       return res.data.data as Product[];
     },
   });
@@ -192,6 +214,15 @@ export default function POSPage() {
       persistFavorites(next);
       return next;
     });
+    setPickedProducts((prev) => {
+      const next = { ...prev, [product.id]: product };
+      try {
+        localStorage.setItem('pos-favorite-product-cache', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
     setEditingTile(null);
     setTileSearch((prev) => {
       const next = [...prev];
@@ -209,19 +240,22 @@ export default function POSPage() {
     });
   };
 
-  const favorites = favoriteIds.map((id) => (id ? allProducts?.find((p) => p.id === id) ?? null : null));
+  const favorites = favoriteIds.map((id) =>
+    id ? allProducts?.find((p) => p.id === id) ?? pickedProducts[id] ?? null : null
+  );
 
-  const tileMatches = (slot: number) => {
-    const q = tileSearch[slot].trim().toLowerCase();
-    if (!q) return [];
+  const pickerResults = () => {
+    if (editingTile === null) return [] as Product[];
+    const q = tileSearch[editingTile].trim().toLowerCase();
     const assigned = new Set(favoriteIds.filter((id): id is string => !!id));
-    return (
-      allProducts?.filter(
+    const base = q ? (tileSearchResults ?? []) : (allProducts ?? []);
+    return base
+      .filter(
         (p) =>
           !assigned.has(p.id) &&
-          (p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q))
-      ) ?? []
-    ).slice(0, 6);
+          (!q || p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q))
+      )
+      .slice(0, 200);
   };
 
   const saleMutation = useMutation({
@@ -352,8 +386,10 @@ export default function POSPage() {
     },
   });
 
-  const addToCart = (product: Product) => {
-    const existing = cart.find((item) => item.productId === product.id);
+  const addToCart = (product: Product, overridePrice?: number) => {
+    const price = overridePrice ?? product.sellingPrice;
+    const cartKey = `${product.id}-${price}`;
+    const existing = cart.find((item) => item.cartKey === cartKey);
     if (existing) {
       if (existing.quantity >= product.stockQuantity) {
         toast.error('Insufficient stock');
@@ -361,7 +397,7 @@ export default function POSPage() {
       }
       setCart((current) =>
         current.map((item) =>
-          item.productId === product.id
+          item.cartKey === cartKey
             ? { ...item, quantity: Math.min(item.quantity + 1, product.stockQuantity) }
             : item
         )
@@ -371,22 +407,19 @@ export default function POSPage() {
         toast.error('Product out of stock');
         return;
       }
-      // Apply the product's default discount rate (%) automatically so the
-      // line is added to the order already discounted. The cashier can still
-      // fine-tune the per-unit final price in the cart afterwards.
-      const price = product.sellingPrice;
       const rate = Math.min(Math.max(product.discountRate || 0, 0), 100);
       const finalPrice = rate > 0 ? Math.round(price * (1 - rate / 100) * 100) / 100 : price;
       setCart((current) =>
-        current.some((i) => i.productId === product.id)
+        current.some((i) => i.cartKey === cartKey)
           ? current.map((item) =>
-              item.productId === product.id
+              item.cartKey === cartKey
                 ? { ...item, quantity: Math.min(item.quantity + 1, product.stockQuantity) }
                 : item
             )
           : [
               ...current,
               {
+                cartKey,
                 productId: product.id,
                 name: product.name,
                 sku: product.sku,
@@ -398,9 +431,9 @@ export default function POSPage() {
             ]
       );
     }
-    scrollToCartItem(product.id);
-    lastAddedProductIdRef.current = product.id;
-    focusPriceInput(product.id);
+    scrollToCartItem(cartKey);
+    lastAddedProductIdRef.current = cartKey;
+    focusPriceInput(cartKey);
     toast.success(`${product.name} added to cart`);
   };
 
@@ -417,7 +450,12 @@ export default function POSPage() {
       if (found.length === 0) {
         toast.error(`No product found for barcode: ${code}`);
       } else {
-        addToCart(found[0]);
+        const product = found[0];
+        if (product.sellingPrice2 != null && product.sellingPrice2 > 0) {
+          setPriceSelectProduct(product);
+        } else {
+          addToCart(product);
+        }
       }
     } catch {
       toast.error('Failed to scan barcode');
@@ -426,28 +464,28 @@ export default function POSPage() {
     setTimeout(() => barcodeInputRef.current?.focus(), 60);
   };
 
-  const updateQuantity = (productId: string, quantity: number) => {
-    const item = cart.find((i) => i.productId === productId);
+  const updateQuantity = (cartKey: string, quantity: number) => {
+    const item = cart.find((i) => i.cartKey === cartKey);
     if (!item) return;
     if (quantity <= 0) {
-      setCart(cart.filter((i) => i.productId !== productId));
+      setCart(cart.filter((i) => i.cartKey !== cartKey));
     } else if (quantity > item.maxStock) {
       toast.error('Insufficient stock');
     } else {
-      setCart(cart.map((i) => (i.productId === productId ? { ...i, quantity } : i)));
+      setCart(cart.map((i) => (i.cartKey === cartKey ? { ...i, quantity } : i)));
     }
   };
 
-  const updateFinalPrice = (productId: string, value: string) => {
-    const item = cart.find((i) => i.productId === productId);
+  const updateFinalPrice = (cartKey: string, value: string) => {
+    const item = cart.find((i) => i.cartKey === cartKey);
     if (!item) return;
     const parsed = parseFloat(value);
     const finalPrice = isNaN(parsed) ? 0 : Math.min(Math.max(parsed, 0), item.price);
-    setCart(cart.map((i) => (i.productId === productId ? { ...i, finalPrice } : i)));
+    setCart(cart.map((i) => (i.cartKey === cartKey ? { ...i, finalPrice } : i)));
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart(cart.filter((i) => i.productId !== productId));
+  const removeFromCart = (cartKey: string) => {
+    setCart(cart.filter((i) => i.cartKey !== cartKey));
   };
 
   const handleHoldBill = () => {
@@ -464,6 +502,7 @@ export default function POSPage() {
       return;
     }
     const restored: CartItem[] = bill.items.map((item) => ({
+      cartKey: `${item.productId}-${item.unitPrice}`,
       productId: item.productId,
       name: item.name,
       sku: item.sku,
@@ -483,17 +522,17 @@ export default function POSPage() {
   const totalDiscount = cart.reduce((sum, item) => sum + (item.price - item.finalPrice) * item.quantity, 0);
   const total = subtotal - totalDiscount;
 
-  const scrollToCartItem = (productId: string) => {
+  const scrollToCartItem = (cartKey: string) => {
     setTimeout(() => {
       document
-        .querySelector(`[data-cart-item="${productId}"]`)
+        .querySelector(`[data-cart-item="${cartKey}"]`)
         ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 0);
   };
 
-  const focusPriceInput = (productId: string) => {
+  const focusPriceInput = (cartKey: string) => {
     setTimeout(() => {
-      const input = document.querySelector<HTMLInputElement>(`[data-price-input="${productId}"]`);
+      const input = document.querySelector<HTMLInputElement>(`[data-price-input="${cartKey}"]`);
       input?.focus();
       input?.select();
     }, 0);
@@ -508,9 +547,9 @@ export default function POSPage() {
           e.preventDefault();
           const lastId = lastAddedProductIdRef.current;
           const targetId =
-            lastId && cart.some((i) => i.productId === lastId)
+            lastId && cart.some((i) => i.cartKey === lastId)
               ? lastId
-              : cart[cart.length - 1]?.productId;
+              : cart[cart.length - 1]?.cartKey;
           if (targetId) {
             const input = document.querySelector<HTMLInputElement>(`[data-price-input="${targetId}"]`);
             input?.focus();
@@ -564,6 +603,7 @@ export default function POSPage() {
         productId: item.productId,
         quantity: item.quantity,
         finalPrice: item.finalPrice,
+        originalUnitPrice: item.price,
       })),
       paymentMethod,
       paidAmount: amountPaid,
@@ -726,42 +766,6 @@ export default function POSPage() {
                         </button>
                       </div>
                     </>
-                  ) : editingTile === slot ? (
-                    <div>
-                      <input
-                        autoFocus
-                        type="text"
-                        value={tileSearch[slot]}
-                        onChange={(e) =>
-                          setTileSearch((prev) => {
-                            const next = [...prev];
-                            next[slot] = e.target.value;
-                            return next;
-                          })
-                        }
-                        onBlur={() => setEditingTile(null)}
-                        placeholder="Search..."
-                        className="w-full rounded border border-primary-300 bg-primary-50 px-1.5 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-primary-700 dark:bg-primary-900/20 dark:text-white dark:placeholder:text-primary-500"
-                      />
-                      <div className="mt-1 max-h-24 overflow-y-auto">
-                        {tileMatches(slot).map((p) => (
-                          <button
-                            key={p.id}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => assignFavorite(slot, p)}
-                            className="flex w-full items-center justify-between gap-1 rounded px-1 py-0.5 text-left text-[11px] hover:bg-primary-50 dark:hover:bg-primary-900/30"
-                          >
-                            <span className="truncate text-gray-900 dark:text-white">{p.name}</span>
-                            <span className="shrink-0 text-primary-600 dark:text-primary-400">
-                              {formatCurrency(p.sellingPrice)}
-                            </span>
-                          </button>
-                        ))}
-                        {tileSearch[slot].trim() !== '' && tileMatches(slot).length === 0 && (
-                          <p className="text-[10px] text-gray-400">No matches</p>
-                        )}
-                      </div>
-                    </div>
                   ) : (
                     <button
                       onClick={() => {
@@ -887,8 +891,8 @@ export default function POSPage() {
                 const discountPerUnit = item.price - item.finalPrice;
                 return (
                   <div
-                    key={item.productId}
-                    data-cart-item={item.productId}
+                    key={item.cartKey}
+                    data-cart-item={item.cartKey}
                     className="rounded-xl border border-gray-200 p-4 transition-colors hover:border-primary-200 dark:border-gray-700 dark:hover:border-primary-700"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -905,7 +909,7 @@ export default function POSPage() {
                         )}
                       </div>
                       <button
-                        onClick={() => removeFromCart(item.productId)}
+                        onClick={() => removeFromCart(item.cartKey)}
                         title="Remove"
                         className="rounded-lg p-1.5 text-red-400 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20"
                       >
@@ -916,14 +920,14 @@ export default function POSPage() {
                     <div className="mt-2 flex items-center gap-2">
                       <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 py-0.5 dark:border-gray-600">
                         <button
-                          onClick={() => updateQuantity(item.productId, item.quantity - 1)}
+                          onClick={() => updateQuantity(item.cartKey, item.quantity - 1)}
                           className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
                         >
                           <Minus className="h-4 w-4" />
                         </button>
                         <span className="w-9 text-center text-base font-semibold">{item.quantity}</span>
                         <button
-                          onClick={() => updateQuantity(item.productId, item.quantity + 1)}
+                          onClick={() => updateQuantity(item.cartKey, item.quantity + 1)}
                           className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
                         >
                           <Plus className="h-4 w-4" />
@@ -935,9 +939,9 @@ export default function POSPage() {
                         min="0"
                         max={item.price}
                         value={item.finalPrice}
-                        onChange={(e) => updateFinalPrice(item.productId, e.target.value)}
+                        onChange={(e) => updateFinalPrice(item.cartKey, e.target.value)}
                         title="Final price per unit"
-                        data-price-input={item.productId}
+                        data-price-input={item.cartKey}
                         className="w-28 rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-right text-base focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                       />
                       <span className="ml-auto text-right">
@@ -1162,6 +1166,45 @@ export default function POSPage() {
         </div>
       )}
 
+      {/* Price Selection Modal */}
+      {priceSelectProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setPriceSelectProduct(null)} />
+          <div className="relative mx-4 w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl dark:bg-gray-800">
+            <div className="mb-4 text-center">
+              <h2 className="text-lg font-bold text-gray-900 dark:text-white">Choose Selling Price</h2>
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{priceSelectProduct.name}</p>
+            </div>
+            <div className="space-y-3">
+              <button
+                onClick={() => {
+                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice);
+                  setPriceSelectProduct(null);
+                }}
+                className="w-full rounded-xl border-2 border-primary-300 bg-primary-50 p-4 text-lg font-bold text-primary-700 transition-colors hover:border-primary-500 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-400 dark:hover:border-primary-500 dark:hover:bg-primary-900/40"
+              >
+                Rs. {priceSelectProduct.sellingPrice.toFixed(2)}
+              </button>
+              <button
+                onClick={() => {
+                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice2!);
+                  setPriceSelectProduct(null);
+                }}
+                className="w-full rounded-xl border-2 border-primary-300 bg-primary-50 p-4 text-lg font-bold text-primary-700 transition-colors hover:border-primary-500 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-400 dark:hover:border-primary-500 dark:hover:bg-primary-900/40"
+              >
+                Rs. {priceSelectProduct.sellingPrice2!.toFixed(2)}
+              </button>
+            </div>
+            <button
+              onClick={() => setPriceSelectProduct(null)}
+              className="mt-4 w-full rounded-xl border border-gray-200 p-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 dark:border-gray-600 dark:text-gray-400 dark:hover:bg-gray-700"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Held Bills Modal */}
       {showHeldBills && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -1234,6 +1277,65 @@ export default function POSPage() {
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Favorite Product Picker Modal */}
+      {editingTile !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setEditingTile(null)} />
+          <div className="relative flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl bg-white shadow-xl dark:bg-gray-800">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3 dark:border-gray-700">
+              <h2 className="text-base font-semibold text-gray-900 dark:text-white">Select Product</h2>
+              <button
+                onClick={() => setEditingTile(null)}
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="border-b border-gray-200 px-5 py-3 dark:border-gray-700">
+              <input
+                autoFocus
+                type="text"
+                value={tileSearch[editingTile]}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTileSearch((prev) => {
+                    const next = [...prev];
+                    next[editingTile] = val;
+                    return next;
+                  });
+                }}
+                placeholder="Search by name or SKU..."
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:placeholder:text-gray-500"
+              />
+            </div>
+            <div className="flex-1 overflow-y-auto p-2">
+              {pickerResults().map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => assignFavorite(editingTile, p)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-primary-50 dark:hover:bg-primary-900/20"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-gray-900 dark:text-white">
+                      {p.name}
+                    </span>
+                    <span className="block text-xs text-gray-400">
+                      {p.sku || p.barcode || ''} · Stock: {p.stockQuantity}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold text-primary-600 dark:text-primary-400">
+                    {formatCurrency(p.sellingPrice)}
+                  </span>
+                </button>
+              ))}
+              {pickerResults().length === 0 && (
+                <p className="py-8 text-center text-sm text-gray-400">No products found</p>
               )}
             </div>
           </div>
