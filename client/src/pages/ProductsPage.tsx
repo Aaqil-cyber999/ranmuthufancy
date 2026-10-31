@@ -87,12 +87,13 @@ export default function ProductsPage() {
   const defaultForm: ProductFormData = {
     name: '', sku: '', barcode: '', description: '', categoryId: '',
     brandId: '', costPrice: 0, profitMargin: 0, sellingPrice: 0,
-    sellingPrice2: undefined, stockQuantity: 0, minStockLevel: 0, unit: 'piece', discountRate: 0,
+    sellingPrice2: undefined, stockQuantity: 0, minStockLevel: 0, unit: 'piece', discountRate: 0, discountRate2: 0,
   };
   const calcMargin = (cost: number, sell: number) => (cost > 0 ? Math.round(((sell - cost) / cost) * 10000) / 100 : 0);
   const applyMargin = (cost: number, margin: number) => parseFloat((cost * (1 + margin / 100)).toFixed(2));
   const [formData, setFormData] = useState<ProductFormData>(defaultForm);
   const [discountRs, setDiscountRs] = useState('0');
+  const [discountRs2, setDiscountRs2] = useState('0');
 
   const { data, isLoading } = useQuery({
     queryKey: queryKeys.products.list({ page, search }),
@@ -137,9 +138,10 @@ export default function ProductsPage() {
         sellingPrice: p.sellingPrice || 0, sellingPrice2: p.sellingPrice2 ?? undefined,
         stockQuantity: p.stockQuantity || 0,
         minStockLevel: p.minStockLevel || 0, unit: p.unit || 'piece',
-        discountRate: p.discountRate || 0,
+        discountRate: p.discountRate || 0, discountRate2: p.discountRate2 || 0,
       });
       setDiscountRs(p.sellingPrice > 0 ? String(Math.round(p.sellingPrice * ((p.discountRate || 0) / 100) * 100) / 100) : '0');
+      setDiscountRs2(p.sellingPrice2 && p.sellingPrice2 > 0 ? String(Math.round(p.sellingPrice2 * ((p.discountRate2 || 0) / 100) * 100) / 100) : '0');
       setShowModal(true);
     }).catch(() => { toast.error('Product not found'); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -208,6 +210,7 @@ export default function ProductsPage() {
   const resetForm = () => {
     setFormData({ ...defaultForm, barcode: generateBarcodeValue() });
     setDiscountRs('0');
+    setDiscountRs2('0');
     setEditingProduct(null);
   };
 
@@ -242,9 +245,10 @@ export default function ProductsPage() {
           profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
           sellingPrice: p.sellingPrice || 0, sellingPrice2: p.sellingPrice2 ?? undefined,
           stockQuantity: p.stockQuantity || 0, minStockLevel: p.minStockLevel || 0,
-          unit: p.unit || 'piece', discountRate: p.discountRate || 0,
+          unit: p.unit || 'piece', discountRate: p.discountRate || 0, discountRate2: p.discountRate2 || 0,
         });
         setDiscountRs(p.sellingPrice > 0 ? String(Math.round(p.sellingPrice * ((p.discountRate || 0) / 100) * 100) / 100) : '0');
+        setDiscountRs2(p.sellingPrice2 && p.sellingPrice2 > 0 ? String(Math.round(p.sellingPrice2 * ((p.discountRate2 || 0) / 100) * 100) / 100) : '0');
         setShowModal(true);
         toast.success(`Found: ${p.name}`);
       } else {
@@ -408,9 +412,10 @@ export default function ProductsPage() {
                 profitMargin: calcMargin(p.costPrice || 0, p.sellingPrice || 0),
                 sellingPrice: p.sellingPrice || 0, sellingPrice2: p.sellingPrice2 ?? undefined,
                 stockQuantity: p.stockQuantity || 0, minStockLevel: p.minStockLevel || 0,
-                unit: p.unit || 'piece', discountRate: p.discountRate || 0,
+                unit: p.unit || 'piece', discountRate: p.discountRate || 0, discountRate2: p.discountRate2 || 0,
               });
               setDiscountRs(p.sellingPrice > 0 ? String(Math.round(p.sellingPrice * ((p.discountRate || 0) / 100) * 100) / 100) : '0');
+              setDiscountRs2(p.sellingPrice2 && p.sellingPrice2 > 0 ? String(Math.round(p.sellingPrice2 * ((p.discountRate2 || 0) / 100) * 100) / 100) : '0');
               setShowModal(true);
             }},
             { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, variant: 'danger', onClick: (item) => setDeletingProduct(item as unknown as Product) },
@@ -465,9 +470,10 @@ export default function ProductsPage() {
                               sellingPrice: p.sellingPrice || 0, sellingPrice2: p.sellingPrice2 ?? undefined,
                               stockQuantity: 0,
                               minStockLevel: p.minStockLevel || 0, unit: p.unit || 'piece',
-                              discountRate: p.discountRate || 0,
+                              discountRate: p.discountRate || 0, discountRate2: p.discountRate2 || 0,
                             });
                             setDiscountRs(p.sellingPrice > 0 ? String(Math.round(p.sellingPrice * ((p.discountRate || 0) / 100) * 100) / 100) : '0');
+                            setDiscountRs2(p.sellingPrice2 && p.sellingPrice2 > 0 ? String(Math.round(p.sellingPrice2 * ((p.discountRate2 || 0) / 100) * 100) / 100) : '0');
                             toast.success(`Product found: ${p.name} - form pre-filled`);
                           } else {
                             setFormData({ ...formData, barcode: val });
@@ -527,7 +533,9 @@ export default function ProductsPage() {
               }} required />
               <Input label="Selling Price 2" type="number" step="0.01" min="0" value={formData.sellingPrice2 ?? ''} onChange={(e) => {
                 const val = e.target.value;
-                setFormData({ ...formData, sellingPrice2: val === '' ? undefined : parseFloat(val) || undefined });
+                const price2 = val === '' ? undefined : parseFloat(val) || undefined;
+                setFormData({ ...formData, sellingPrice2: price2 });
+                setDiscountRs2(price2 && price2 > 0 ? String(Math.round(price2 * ((formData.discountRate2 ?? 0) / 100) * 100) / 100) : '0');
               }} placeholder="Optional" />
               <Input label="Discount (%)" type="number" step="0.0001" min="0" max="100" value={formData.discountRate} onChange={(e) => {
                 const rate = parseFloat(e.target.value) || 0;
@@ -541,6 +549,22 @@ export default function ProductsPage() {
                 if (!isNaN(rs)) {
                   const rate = formData.sellingPrice > 0 ? Math.min((rs / formData.sellingPrice) * 100, 100) : 0;
                   setFormData({ ...formData, discountRate: Math.round(rate * 10000) / 10000 });
+                }
+              }} />
+              <Input label="Discount 2 (%)" type="number" step="0.0001" min="0" max="100" value={formData.discountRate2} onChange={(e) => {
+                const rate = parseFloat(e.target.value) || 0;
+                setFormData({ ...formData, discountRate2: rate });
+                const price2 = formData.sellingPrice2 ?? 0;
+                setDiscountRs2(price2 > 0 ? String(Math.round(price2 * (rate / 100) * 100) / 100) : '0');
+              }} />
+              <Input label="Discount 2 (Rs)" type="number" step="0.01" min="0" value={discountRs2} onChange={(e) => {
+                const raw = e.target.value;
+                setDiscountRs2(raw);
+                const rs = parseFloat(raw);
+                if (!isNaN(rs)) {
+                  const price2 = formData.sellingPrice2 ?? 0;
+                  const rate = price2 > 0 ? Math.min((rs / price2) * 100, 100) : 0;
+                  setFormData({ ...formData, discountRate2: Math.round(rate * 10000) / 10000 });
                 }
               }} />
               <Input label="Stock Quantity *" type="number" min="0" value={formData.stockQuantity} onChange={(e) => {
@@ -592,6 +616,7 @@ export default function ProductsPage() {
                       stockQuantity: formData.stockQuantity, minStockLevel: formData.minStockLevel,
                       unit: formData.unit, isActive: true, isArchived: false,
                       discountRate: formData.discountRate || 0,
+                      discountRate2: formData.discountRate2 || 0,
                       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
                     };
                     setBarcodeProduct(product);

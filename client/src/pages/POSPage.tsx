@@ -407,7 +407,8 @@ export default function POSPage() {
         toast.error('Product out of stock');
         return;
       }
-      const rate = Math.min(Math.max(product.discountRate || 0, 0), 100);
+      const usingPrice2 = product.sellingPrice2 != null && price === product.sellingPrice2 && price !== product.sellingPrice;
+      const rate = Math.min(Math.max((usingPrice2 ? product.discountRate2 : product.discountRate) || 0, 0), 100);
       const finalPrice = rate > 0 ? Math.round(price * (1 - rate / 100) * 100) / 100 : price;
       setCart((current) =>
         current.some((i) => i.cartKey === cartKey)

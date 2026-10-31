@@ -86,6 +86,7 @@ export interface Product {
   isActive: boolean;
   isArchived: boolean;
   discountRate: number;
+  discountRate2?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -407,6 +408,7 @@ export interface ProductFormData {
   minStockLevel: number;
   unit: string;
   discountRate?: number;
+  discountRate2?: number;
 }
 
 export interface ExpenseFormData {

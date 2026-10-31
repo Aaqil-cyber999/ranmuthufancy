@@ -181,6 +181,7 @@ model Product {
   sellingPrice    Float
   sellingPrice2   Float?
   discountRate    Float     @default(0)
+  discountRate2   Float     @default(0)
   stockQuantity   Int       @default(0)
   minStockLevel   Int       @default(5)
   maxStockLevel   Int?
