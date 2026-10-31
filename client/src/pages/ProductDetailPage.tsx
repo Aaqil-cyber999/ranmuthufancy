@@ -105,11 +105,35 @@ export default function ProductDetailPage() {
 
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <div className="rounded-lg bg-primary-50 px-3 py-1.5 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-                {formatCurrency(product.sellingPrice)}
+                <span className="flex items-center gap-2">
+                  {formatCurrency(product.discountRate > 0 ? Math.round(product.sellingPrice * (1 - product.discountRate / 100) * 100) / 100 : product.sellingPrice)}
+                  {product.discountRate > 0 && (
+                    <>
+                      <span className="text-xs font-normal text-gray-400 line-through">
+                        {formatCurrency(product.sellingPrice)}
+                      </span>
+                      <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                        -{product.discountRate}%
+                      </span>
+                    </>
+                  )}
+                </span>
               </div>
               {product.sellingPrice2 != null && product.sellingPrice2 > 0 && (
                 <div className="rounded-lg bg-primary-50 px-3 py-1.5 text-lg font-bold text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-                  {formatCurrency(product.sellingPrice2)}
+                  <span className="flex items-center gap-2">
+                    {formatCurrency((product.discountRate2 ?? 0) > 0 ? Math.round(product.sellingPrice2 * (1 - (product.discountRate2 ?? 0) / 100) * 100) / 100 : product.sellingPrice2)}
+                    {(product.discountRate2 ?? 0) > 0 && (
+                      <>
+                        <span className="text-xs font-normal text-gray-400 line-through">
+                          {formatCurrency(product.sellingPrice2)}
+                        </span>
+                        <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                          -{product.discountRate2}%
+                        </span>
+                      </>
+                    )}
+                  </span>
                 </div>
               )}
               <div className="rounded-lg bg-green-50 px-3 py-1.5 text-sm font-medium text-green-700 dark:bg-green-900/20 dark:text-green-400">

@@ -386,7 +386,7 @@ export default function POSPage() {
     },
   });
 
-  const addToCart = (product: Product, overridePrice?: number) => {
+  const addToCart = (product: Product, overridePrice?: number, usePrice2?: boolean) => {
     const price = overridePrice ?? product.sellingPrice;
     const cartKey = `${product.id}-${price}`;
     const existing = cart.find((item) => item.cartKey === cartKey);
@@ -407,7 +407,9 @@ export default function POSPage() {
         toast.error('Product out of stock');
         return;
       }
-      const usingPrice2 = product.sellingPrice2 != null && price === product.sellingPrice2 && price !== product.sellingPrice;
+      const usingPrice2 =
+        usePrice2 ??
+        (product.sellingPrice2 != null && price === product.sellingPrice2 && price !== product.sellingPrice);
       const rate = Math.min(Math.max((usingPrice2 ? product.discountRate2 : product.discountRate) || 0, 0), 100);
       const finalPrice = rate > 0 ? Math.round(price * (1 - rate / 100) * 100) / 100 : price;
       setCart((current) =>
@@ -725,15 +727,26 @@ export default function POSPage() {
                   {product ? (
                     <>
                       <button
-                        onClick={() => addToCart(product)}
+                        onClick={() => {
+                          if (product.sellingPrice2 != null && product.sellingPrice2 > 0) {
+                            setPriceSelectProduct(product);
+                          } else {
+                            addToCart(product);
+                          }
+                        }}
                         disabled={product.stockQuantity <= 0}
                         className="flex w-full flex-col items-center text-center disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <p className="w-full truncate text-xs font-semibold text-gray-900 dark:text-white">
                           {product.name}
                         </p>
-                        <p className="mt-1 text-xs font-bold text-primary-600 dark:text-primary-400">
-                          {formatCurrency(product.sellingPrice)}
+                        <p className="mt-1 flex items-center justify-center gap-1 text-xs font-bold text-primary-600 dark:text-primary-400">
+                          {formatCurrency(product.discountRate > 0 ? Math.round(product.sellingPrice * (1 - product.discountRate / 100) * 100) / 100 : product.sellingPrice)}
+                          {product.discountRate > 0 && (
+                            <span className="rounded bg-red-100 px-1 py-0.5 text-[9px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                              -{product.discountRate}%
+                            </span>
+                          )}
                         </p>
                         <p
                           className={`mt-0.5 text-[10px] font-medium ${
@@ -802,7 +815,13 @@ export default function POSPage() {
                   }`}
                 >
                   <button
-                    onClick={() => addToCart(product)}
+                    onClick={() => {
+                      if (product.sellingPrice2 != null && product.sellingPrice2 > 0) {
+                        setPriceSelectProduct(product);
+                      } else {
+                        addToCart(product);
+                      }
+                    }}
                     disabled={product.stockQuantity <= 0}
                     className="flex w-full flex-col items-center disabled:cursor-not-allowed"
                     title={`Add ${product.name} to cart`}
@@ -817,11 +836,28 @@ export default function POSPage() {
                     <span className="line-clamp-2 w-full min-h-[2rem] text-xs font-semibold leading-tight text-gray-900 dark:text-white">
                       {product.name}
                     </span>
-                    <span className="mt-1.5 flex items-center justify-center gap-1 text-sm font-bold text-primary-600 dark:text-primary-400">
-                      {formatCurrency(product.sellingPrice)}
-                      {product.discountRate > 0 && (
-                        <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
-                          -{product.discountRate}%
+                    <span className="mt-1.5 flex flex-col items-center gap-0.5 text-sm font-bold text-primary-600 dark:text-primary-400">
+                      <span className="flex items-center justify-center gap-1">
+                        {formatCurrency(product.discountRate > 0 ? Math.round(product.sellingPrice * (1 - product.discountRate / 100) * 100) / 100 : product.sellingPrice)}
+                        {product.discountRate > 0 && (
+                          <>
+                            <span className="text-[10px] font-normal text-gray-400 line-through">
+                              {formatCurrency(product.sellingPrice)}
+                            </span>
+                            <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                              -{product.discountRate}%
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      {product.sellingPrice2 != null && product.sellingPrice2 > 0 && (
+                        <span className="flex items-center justify-center gap-1 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                          {formatCurrency(product.discountRate2 && product.discountRate2 > 0 ? Math.round(product.sellingPrice2 * (1 - (product.discountRate2 || 0) / 100) * 100) / 100 : product.sellingPrice2)}
+                          {product.discountRate2 != null && product.discountRate2 > 0 && (
+                            <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                              -{product.discountRate2}%
+                            </span>
+                          )}
                         </span>
                       )}
                     </span>
@@ -1179,21 +1215,45 @@ export default function POSPage() {
             <div className="space-y-3">
               <button
                 onClick={() => {
-                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice);
+                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice, false);
                   setPriceSelectProduct(null);
                 }}
                 className="w-full rounded-xl border-2 border-primary-300 bg-primary-50 p-4 text-lg font-bold text-primary-700 transition-colors hover:border-primary-500 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-400 dark:hover:border-primary-500 dark:hover:bg-primary-900/40"
               >
-                Rs. {priceSelectProduct.sellingPrice.toFixed(2)}
+                <span className="flex items-center justify-center gap-2">
+                  Rs. {(priceSelectProduct.discountRate > 0 ? Math.round(priceSelectProduct.sellingPrice * (1 - priceSelectProduct.discountRate / 100) * 100) / 100 : priceSelectProduct.sellingPrice).toFixed(2)}
+                  {priceSelectProduct.discountRate > 0 && (
+                    <>
+                      <span className="text-xs font-normal text-gray-400 line-through">
+                        Rs. {priceSelectProduct.sellingPrice.toFixed(2)}
+                      </span>
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                        -{priceSelectProduct.discountRate}%
+                      </span>
+                    </>
+                  )}
+                </span>
               </button>
               <button
                 onClick={() => {
-                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice2!);
+                  addToCart(priceSelectProduct, priceSelectProduct.sellingPrice2!, true);
                   setPriceSelectProduct(null);
                 }}
                 className="w-full rounded-xl border-2 border-primary-300 bg-primary-50 p-4 text-lg font-bold text-primary-700 transition-colors hover:border-primary-500 hover:bg-primary-100 dark:border-primary-700 dark:bg-primary-900/20 dark:text-primary-400 dark:hover:border-primary-500 dark:hover:bg-primary-900/40"
               >
-                Rs. {priceSelectProduct.sellingPrice2!.toFixed(2)}
+                <span className="flex items-center justify-center gap-2">
+                  Rs. {((priceSelectProduct.discountRate2 ?? 0) > 0 ? Math.round(priceSelectProduct.sellingPrice2! * (1 - (priceSelectProduct.discountRate2 ?? 0) / 100) * 100) / 100 : priceSelectProduct.sellingPrice2!).toFixed(2)}
+                  {(priceSelectProduct.discountRate2 ?? 0) > 0 && (
+                    <>
+                      <span className="text-xs font-normal text-gray-400 line-through">
+                        Rs. {priceSelectProduct.sellingPrice2!.toFixed(2)}
+                      </span>
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">
+                        -{priceSelectProduct.discountRate2}%
+                      </span>
+                    </>
+                  )}
+                </span>
               </button>
             </div>
             <button

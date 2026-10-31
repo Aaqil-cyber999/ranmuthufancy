@@ -328,7 +328,27 @@ export default function ProductsPage() {
       ? []
       : [{ key: 'costPrice', header: 'Cost', sortable: true, render: (item: Product) => formatCurrency(item.costPrice) }]
     ),
-    { key: 'sellingPrice', header: 'Price', sortable: true, render: (item: Product) => formatCurrency(item.sellingPrice) },
+    { key: 'sellingPrice', header: 'Price', sortable: true, render: (item: Product) => (
+      <div className="flex flex-col">
+        <span className="flex items-center gap-1">
+          {formatCurrency(item.discountRate > 0 ? Math.round(item.sellingPrice * (1 - item.discountRate / 100) * 100) / 100 : item.sellingPrice)}
+          {item.discountRate > 0 && (
+            <>
+              <span className="text-[10px] font-normal text-gray-400 line-through">{formatCurrency(item.sellingPrice)}</span>
+              <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">-{item.discountRate}%</span>
+            </>
+          )}
+        </span>
+        {item.sellingPrice2 != null && item.sellingPrice2 > 0 && (
+          <span className="flex items-center gap-1 text-xs font-medium text-gray-500 dark:text-gray-400">
+            {formatCurrency((item.discountRate2 ?? 0) > 0 ? Math.round(item.sellingPrice2 * (1 - (item.discountRate2 ?? 0) / 100) * 100) / 100 : item.sellingPrice2)}
+            {(item.discountRate2 ?? 0) > 0 && (
+              <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-900/30 dark:text-red-400">-{item.discountRate2}%</span>
+            )}
+          </span>
+        )}
+      </div>
+    )},
     {
       key: 'stock', header: 'Stock',
       render: (item: Product) => (
