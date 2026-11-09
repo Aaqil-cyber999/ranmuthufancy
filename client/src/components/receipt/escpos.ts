@@ -37,6 +37,8 @@ const alignLeft = [ESC, 0x61, 0];
 const alignRight = [ESC, 0x61, 2];
 const boldOn = [ESC, 0x45, 1];
 const boldOff = [ESC, 0x45, 0];
+const doubleHeightOn = [ESC, 0x21, 0x10];
+const doubleHeightOff = [ESC, 0x21, 0x00];
 const feed = (n: number) => [ESC, 0x64, n];
 const cut = [GS, 0x56, 0x00];
 
@@ -52,20 +54,32 @@ function encodeText(text: string): number[] {
   const bytes: number[] = [];
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 32;
+    // Receipt footers may contain a heart emoji. PC437 (the ESC/POS default
+    // code page) has a heart at 0x03, so map it instead of printing "?".
+    if (code === 0xfe0f) continue; // emoji variation selector
+    if (code === 0x2764 || code === 0x2665) {
+      bytes.push(0x03);
+      continue;
+    }
     bytes.push(code > 0xff ? 63 : code);
   }
   return bytes;
 }
 
 // ---- low level line helpers ----------------------------------------------
-function line(text: string, opts: { center?: boolean; right?: boolean; bold?: boolean } = {}): number[] {
+function line(
+  text: string,
+  opts: { center?: boolean; right?: boolean; bold?: boolean; doubleHeight?: boolean } = {}
+): number[] {
   const out: number[] = [];
   if (opts.center) out.push(...alignCenter);
   else if (opts.right) out.push(...alignRight);
   else out.push(...alignLeft);
+  out.push(...(opts.doubleHeight ? doubleHeightOn : []));
   out.push(...(opts.bold ? boldOn : []));
   out.push(...encodeText(text));
   out.push(...(opts.bold ? boldOff : []));
+  out.push(...(opts.doubleHeight ? doubleHeightOff : []));
   out.push(...[0x0a]);
   return out;
 }
@@ -82,6 +96,34 @@ function divider(cols: number, ch = '-'): number[] {
 
 function blank(): number[] {
   return line('');
+}
+
+/** Centers text inside a fixed character width for the text-mode savings box. */
+function centerPad(text: string, width: number): string {
+  const t = text.length > width ? text.slice(0, width) : text;
+  const left = Math.floor((width - t.length) / 2);
+  return ' '.repeat(left) + t + ' '.repeat(width - t.length - left);
+}
+
+/**
+ * Native-text double-border savings box. Drawn with '=' / '|' so it prints
+ * identically on every ESC/POS thermal printer regardless of code page.
+ */
+function savingsBox(totalDiscount: number, cols: number): number[] {
+  const inner = cols - 4;
+  const outerBorder = '='.repeat(cols);
+  const innerBorder = `||${'='.repeat(inner)}||`;
+  const row = (text: string) => `||${centerPad(text, inner)}||`;
+
+  return [
+    ...line(outerBorder),
+    ...line(innerBorder),
+    ...line(row('YOU SAVED!'), { bold: true, doubleHeight: true }),
+    ...line(row(formatReceiptCurrency(totalDiscount)), { bold: true, doubleHeight: true }),
+    ...line(row('Your savings with us today!')),
+    ...line(innerBorder),
+    ...line(outerBorder),
+  ];
 }
 
 // ---- receipt builders ----------------------------------------------------
@@ -110,6 +152,9 @@ export function buildSaleReceiptBytes(data: SaleReceiptData): Uint8Array {
   const paperWidth = getReceiptPaperWidth(data);
   const cols = getReceiptColumns(paperWidth);
   const fmt = (v: number | undefined | null) => formatReceiptCurrency(v);
+  // Existing Total Discount value, reused for the savings callout below the
+  // grand total (the old "Total Discount" row is no longer displayed).
+  const totalDiscount = sale.discountAmount;
 
   const out: number[] = [...init, ...cashDrawerKick, ...blank()];
 
@@ -139,10 +184,10 @@ export function buildSaleReceiptBytes(data: SaleReceiptData): Uint8Array {
   out.push(...divider(cols));
 
   out.push(...twoCol('Subtotal', fmt(sale.subtotal), cols));
-  out.push(...twoCol('Total Discount', `-${fmt(sale.discountAmount)}`, cols));
   out.push(...line(`GRAND TOTAL${' '.repeat(Math.max(0, cols - 11 - fmt(sale.totalAmount).length))}${fmt(sale.totalAmount)}`, { bold: true }));
   out.push(...twoCol('Amount Paid', fmt(sale.paidAmount), cols));
   out.push(...twoCol('Change', fmt(sale.changeAmount), cols));
+  if (totalDiscount > 0) out.push(...savingsBox(totalDiscount, cols));
   out.push(...divider(cols));
 
   const footer = (data.business.receiptFooter || 'Thank you for your purchase!').split('\n');

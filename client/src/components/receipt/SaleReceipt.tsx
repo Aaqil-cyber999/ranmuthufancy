@@ -15,11 +15,18 @@ import {
   tdLeftStyle,
   tdCenterStyle,
   tdRightStyle,
+  savingsBoxStyle,
+  savingsHeadingStyle,
+  savingsAmountStyle,
+  savingsSubtitleStyle,
 } from './receiptStyles';
 import { formatReceiptCurrency, formatReceiptDate, formatReceiptTime, getReceiptPaperWidth } from './receiptTypes';
 
 export function SaleReceipt({ data }: { data: SaleReceiptData }) {
   const sale = data.sale;
+  // Existing Total Discount value, reused for the savings callout below the
+  // grand total (the old "Total Discount" row is no longer displayed).
+  const totalDiscount = sale.discountAmount;
   const paperWidth = getReceiptPaperWidth(data);
   const receiptPaperStyle = { ...paperStyle, width: `${paperWidth}mm` };
   return (
@@ -80,10 +87,6 @@ export function SaleReceipt({ data }: { data: SaleReceiptData }) {
         <span style={rowLabelStyle}>Subtotal</span>
         <span style={rowValueStyle}>{formatReceiptCurrency(sale.subtotal)}</span>
       </div>
-      <div style={rowStyle}>
-        <span style={rowLabelStyle}>Total Discount</span>
-        <span style={rowValueStyle}>-{formatReceiptCurrency(sale.discountAmount)}</span>
-      </div>
       <div style={{ ...rowStyle, ...boldStyle, borderTop: '1px dashed #000000', marginTop: '4px', paddingTop: '4px' }}>
         <span style={rowLabelStyle}>GRAND TOTAL</span>
         <span style={rowValueStyle}>{formatReceiptCurrency(sale.totalAmount)}</span>
@@ -96,6 +99,13 @@ export function SaleReceipt({ data }: { data: SaleReceiptData }) {
         <span style={rowLabelStyle}>Change</span>
         <span style={rowValueStyle}>{formatReceiptCurrency(sale.changeAmount)}</span>
       </div>
+      {totalDiscount > 0 && (
+        <div style={savingsBoxStyle}>
+          <div style={savingsHeadingStyle}>YOU SAVED!</div>
+          <div style={savingsAmountStyle}>{formatReceiptCurrency(totalDiscount)}</div>
+          <div style={savingsSubtitleStyle}>Your savings with us today!</div>
+        </div>
+      )}
 
       <div style={dividerStyle} />
 

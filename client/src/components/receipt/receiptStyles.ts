@@ -92,3 +92,33 @@ export const tdLeftStyle: CSSProperties = { ...tdStyle, textAlign: 'left' };
 export const tdCenterStyle: CSSProperties = { ...tdStyle, textAlign: 'center', whiteSpace: 'nowrap' };
 
 export const tdRightStyle: CSSProperties = { ...tdStyle, textAlign: 'right', whiteSpace: 'nowrap' };
+
+/** Double-border savings callout printed below the grand total. Monochrome
+ *  and compact so it stays crisp on 80mm/58mm thermal paper. */
+export const savingsBoxStyle: CSSProperties = {
+  border: '4px double #000000',
+  padding: '8px 6px',
+  marginTop: '8px',
+  textAlign: 'center',
+};
+
+export const savingsHeadingStyle: CSSProperties = {
+  fontSize: '20px',
+  fontWeight: 'bold',
+  lineHeight: '1.15',
+  letterSpacing: '1px',
+  textTransform: 'uppercase',
+};
+
+export const savingsAmountStyle: CSSProperties = {
+  fontSize: '24px',
+  fontWeight: 'bold',
+  lineHeight: '1.2',
+  marginTop: '2px',
+};
+
+export const savingsSubtitleStyle: CSSProperties = {
+  fontSize: '11px',
+  lineHeight: '1.3',
+  marginTop: '2px',
+};
