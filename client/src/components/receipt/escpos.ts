@@ -37,6 +37,8 @@ const alignLeft = [ESC, 0x61, 0];
 const alignRight = [ESC, 0x61, 2];
 const boldOn = [ESC, 0x45, 1];
 const boldOff = [ESC, 0x45, 0];
+const doubleStrikeOn = [ESC, 0x47, 1];
+const doubleStrikeOff = [ESC, 0x47, 0];
 const doubleHeightOn = [ESC, 0x21, 0x10];
 const doubleHeightOff = [ESC, 0x21, 0x00];
 const feed = (n: number) => [ESC, 0x64, n];
@@ -69,7 +71,13 @@ function encodeText(text: string): number[] {
 // ---- low level line helpers ----------------------------------------------
 function line(
   text: string,
-  opts: { center?: boolean; right?: boolean; bold?: boolean; doubleHeight?: boolean } = {}
+  opts: {
+    center?: boolean;
+    right?: boolean;
+    bold?: boolean;
+    doubleStrike?: boolean;
+    doubleHeight?: boolean;
+  } = {}
 ): number[] {
   const out: number[] = [];
   if (opts.center) out.push(...alignCenter);
@@ -77,7 +85,9 @@ function line(
   else out.push(...alignLeft);
   out.push(...(opts.doubleHeight ? doubleHeightOn : []));
   out.push(...(opts.bold ? boldOn : []));
+  out.push(...(opts.doubleStrike ? doubleStrikeOn : []));
   out.push(...encodeText(text));
+  out.push(...(opts.doubleStrike ? doubleStrikeOff : []));
   out.push(...(opts.bold ? boldOff : []));
   out.push(...(opts.doubleHeight ? doubleHeightOff : []));
   out.push(...[0x0a]);
@@ -118,8 +128,8 @@ function savingsBox(totalDiscount: number, cols: number): number[] {
   return [
     ...line(outerBorder),
     ...line(innerBorder),
-    ...line(row('YOU SAVED!'), { bold: true, doubleHeight: true }),
-    ...line(row(formatReceiptCurrency(totalDiscount)), { bold: true, doubleHeight: true }),
+    ...line(row('YOU SAVED!'), { bold: true, doubleStrike: true, doubleHeight: true }),
+    ...line(row(formatReceiptCurrency(totalDiscount)), { bold: true, doubleStrike: true, doubleHeight: true }),
     ...line(row('Your savings with us today!')),
     ...line(innerBorder),
     ...line(outerBorder),

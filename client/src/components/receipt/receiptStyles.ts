@@ -103,16 +103,18 @@ export const savingsBoxStyle: CSSProperties = {
 };
 
 export const savingsHeadingStyle: CSSProperties = {
+  fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
   fontSize: '20px',
-  fontWeight: 'bold',
+  fontWeight: 900,
   lineHeight: '1.15',
   letterSpacing: '1px',
   textTransform: 'uppercase',
 };
 
 export const savingsAmountStyle: CSSProperties = {
+  fontFamily: '"Arial Black", "Helvetica Neue", Arial, sans-serif',
   fontSize: '24px',
-  fontWeight: 'bold',
+  fontWeight: 900,
   lineHeight: '1.2',
   marginTop: '2px',
 };

@@ -962,7 +962,11 @@ export default function POSPage() {
                         >
                           <Minus className="h-4 w-4" />
                         </button>
-                        <span className="w-9 text-center text-base font-semibold">{item.quantity}</span>
+                        <QuantityInput
+                          value={item.quantity}
+                          max={item.maxStock}
+                          onChange={(quantity) => updateQuantity(item.cartKey, quantity)}
+                        />
                         <button
                           onClick={() => updateQuantity(item.cartKey, item.quantity + 1)}
                           className="rounded p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700"
@@ -1403,5 +1407,62 @@ export default function POSPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Directly editable cart quantity. The number is committed as it is typed
+ *  (clamped to available stock), and Enter/blur finishes editing. */
+function QuantityInput({
+  value,
+  max,
+  onChange,
+}: {
+  value: number;
+  max?: number;
+  onChange: (quantity: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    if (!editing) setDraft(String(value));
+  }, [value, editing]);
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      pattern="[0-9]*"
+      value={editing ? draft : String(value)}
+      onFocus={(e) => {
+        setEditing(true);
+        setDraft(String(value));
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const raw = e.target.value.replace(/\D/g, '');
+        setDraft(raw);
+        const parsed = parseInt(raw, 10);
+        if (!isNaN(parsed) && parsed > 0) {
+          onChange(max && max > 0 ? Math.min(parsed, max) : parsed);
+        }
+      }}
+      onBlur={() => {
+        setEditing(false);
+        setDraft(String(value));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setEditing(false);
+          setDraft(String(value));
+          e.currentTarget.blur();
+        }
+      }}
+      title="Click to edit quantity"
+      aria-label="Quantity"
+      className="w-10 rounded bg-transparent py-1 text-center text-base font-semibold text-gray-900 outline-none transition-colors hover:bg-gray-100 focus:bg-white focus:ring-2 focus:ring-primary-500 dark:text-white dark:hover:bg-gray-700 dark:focus:bg-gray-800"
+    />
   );
 }
